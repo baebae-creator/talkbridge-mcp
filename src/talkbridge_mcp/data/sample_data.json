@@ -1,0 +1,124 @@
+{
+  "_comment": "talkbridge-mcp 내장 샘플 대화·메시지·에스컬레이션(is_sample: true). API 키 없이도 list_conversations/get_conversation_history/summarize_conversation_report 가 동작하도록 첫 DB 초기화 시 시드됩니다.",
+  "conversations": [
+    {
+      "conversation_id": "line:Uline_sample_001",
+      "platform": "line",
+      "user_id": "Uline_sample_001",
+      "user_name": "김민수",
+      "thread_id": "Uline_sample_001",
+      "status": "open",
+      "consecutive_auto_replies": 1,
+      "last_auto_reply_ts": "2026-12-18T10:01:08+09:00",
+      "last_message_ts": "2026-12-18T10:01:08+09:00",
+      "created_at": "2026-12-18T10:00:52+09:00",
+      "updated_at": "2026-12-18T10:01:08+09:00",
+      "meta": {"is_sample": true},
+      "messages": [
+        {
+          "ts": "2026-12-18T10:00:52+09:00",
+          "direction": "in",
+          "role": "user",
+          "text": "운영시간이 언제인가요?",
+          "external_id": "sample-line-msg-001",
+          "status": "received"
+        },
+        {
+          "ts": "2026-12-18T10:01:08+09:00",
+          "direction": "out",
+          "role": "assistant",
+          "text": "좋은 질문이에요! 😊 운영시간은 평일 09:00~18:00(주말·공휴일 휴무)입니다. 점심시간은 12:00~13:00입니다.\n혹시 더 궁금한 점 있으시면 언제든 편하게 물어봐 주세요 🙂",
+          "status": "auto_replied",
+          "matched_faq_id": "faq-hours",
+          "delay_s": 2.412,
+          "scheduled_delay_s": 2.412
+        }
+      ]
+    },
+    {
+      "conversation_id": "x:mention:1900000000000000101",
+      "platform": "x",
+      "user_id": "x_sample_101",
+      "user_name": "민수",
+      "thread_id": "1900000000000000101",
+      "status": "open",
+      "consecutive_auto_replies": 1,
+      "last_auto_reply_ts": "2026-12-18T11:30:14+09:00",
+      "last_message_ts": "2026-12-18T11:30:14+09:00",
+      "created_at": "2026-12-18T11:29:40+09:00",
+      "updated_at": "2026-12-18T11:30:14+09:00",
+      "meta": {"is_sample": true, "last_event_type": "mention", "last_tweet_id": "1900000000000000101"},
+      "messages": [
+        {
+          "ts": "2026-12-18T11:29:40+09:00",
+          "direction": "in",
+          "role": "user",
+          "text": "@talkbridge_bot 요금제가 어떻게 되나요?",
+          "external_id": "x-mention-sample-101",
+          "status": "received"
+        },
+        {
+          "ts": "2026-12-18T11:30:14+09:00",
+          "direction": "out",
+          "role": "assistant",
+          "text": "오, 그거 궁금하셨군요! 기본 플랜은 무료이며, Pro 플랜은 월 4,900원입니다. 언제든 해지하실 수 있어요.\n원하시면 이어서 상담·방문 일정도 편하게 잡아 드릴게요 😉",
+          "status": "auto_replied",
+          "matched_faq_id": "faq-price",
+          "delay_s": 14.32,
+          "scheduled_delay_s": 14.32
+        }
+      ]
+    },
+    {
+      "conversation_id": "line:Uline_sample_002",
+      "platform": "line",
+      "user_id": "Uline_sample_002",
+      "user_name": "박지영",
+      "thread_id": "Uline_sample_002",
+      "status": "escalated",
+      "consecutive_auto_replies": 1,
+      "last_auto_reply_ts": "2026-12-18T15:20:05+09:00",
+      "last_message_ts": "2026-12-18T15:20:05+09:00",
+      "created_at": "2026-12-18T15:19:58+09:00",
+      "updated_at": "2026-12-18T15:20:05+09:00",
+      "meta": {"is_sample": true},
+      "messages": [
+        {
+          "ts": "2026-12-18T15:19:58+09:00",
+          "direction": "in",
+          "role": "user",
+          "text": "어제 결제한 상품을 환불하고 싶어요.",
+          "external_id": "sample-line-msg-004",
+          "status": "received",
+          "escalation_id": "esc-sample-001"
+        },
+        {
+          "ts": "2026-12-18T15:20:05+09:00",
+          "direction": "out",
+          "role": "assistant",
+          "text": "이건 제가 대충 답하면 안 될 것 같아요 😅 담당 전문가가 직접 붙어서 가장 정확하게 도와드리게 연결해 둘게요. 잠시만 기다려 주세요!",
+          "status": "auto_replied",
+          "escalation_id": "esc-sample-001",
+          "delay_s": 1.86,
+          "scheduled_delay_s": 1.86
+        }
+      ]
+    }
+  ],
+  "escalations": [
+    {
+      "escalation_id": "esc-sample-001",
+      "conversation_id": "line:Uline_sample_002",
+      "platform": "line",
+      "user_id": "Uline_sample_002",
+      "message_external_id": "sample-line-msg-004",
+      "triggers": ["refund"],
+      "reason": "자동 에스컬레이션 트리거: 환불 요청(refund)",
+      "original_text": "어제 결제한 상품을 환불하고 싶어요.",
+      "status": "open",
+      "priority": 5,
+      "created_at": "2026-12-18T15:20:00+09:00",
+      "updated_at": "2026-12-18T15:20:05+09:00"
+    }
+  ]
+}

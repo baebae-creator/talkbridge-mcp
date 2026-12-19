@@ -1,0 +1,53 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "talkbridge-mcp"
+version = "0.1.0"
+description = "TalkBridge — 24/7 auto-reply engine for LINE Messaging API and X (Twitter) API v2 as an MCP server: persona + FAQ + optional LLM, PII/banned-word masking, escalation queue, loop & cooldown guards, X daily cost cap, kill switch, human-like random reply delay, appointment booking goals, iCalendar/.ics + Google Calendar export and conversation summary reports (LINE·X 24시간 자동 대화 + 약속 잡기 + 캘린더 정리 + 대화 요약 보고서 MCP)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "BAE", url = "https://github.com/baebae-creator" }]
+keywords = [
+  "mcp",
+  "line-messaging-api",
+  "x-api",
+  "twitter-api",
+  "auto-reply",
+  "chatbot",
+  "persona",
+  "faq",
+  "escalation",
+  "guardrails",
+  "cost-cap",
+  "kill-switch",
+  "human-like-delay",
+  "appointment",
+  "icalendar",
+  "ics",
+  "google-calendar",
+  "conversation-summary",
+]
+dependencies = [
+  "mcp>=1.9",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+talkbridge-mcp = "talkbridge_mcp.server:main"
+talkbridge-worker = "talkbridge_mcp.worker:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/talkbridge_mcp"]
+artifacts = ["src/talkbridge_mcp/data/*.json"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "tests", "Dockerfile", "docker-compose.yml", "README.md", "LICENSE", "server.json", ".env.example"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

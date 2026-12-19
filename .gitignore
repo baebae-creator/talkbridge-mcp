@@ -1,0 +1,35 @@
+# 비밀 정보 · 환경 설정
+.env
+.env.*
+!.env.example
+secrets/
+*.json.key
+*service-account*.json
+
+# 로컬 데이터 · DB · STOP 파일(루트 ./data 만 무시 — 패키지 내장 src/talkbridge_mcp/data 는 포함)
+/data/
+/reports/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+STOP
+*.ics
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# OS / 편집기
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

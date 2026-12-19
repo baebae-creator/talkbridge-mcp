@@ -1,0 +1,225 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.baebae-creator/talkbridge-mcp",
+  "title": "TalkBridge — Sales Conversation & Appointment MCP for X and LINE (판매자·영업자·컨설턴트용 자동 세일즈 대화 + 약속 성사 + 캘린더/리포트 MCP)",
+  "description": "TalkBridge is an MCP server for sellers, sales reps and consultants running lead conversations on X (Twitter) API v2 and LINE Messaging API: 24/7 auto-replies with a persona + FAQ rules + optional LLM (OpenAI/Gemini), a charming flirtatious sales-closing tone preset ('charming') that turns small talk into booked meetings while backing off politely on rejection, PII/banned-word masking, escalation queue (refund, dispute, payment error, abuse, PII, unanswered streak), loop/cooldown guards, an X API daily cost cap, kill switch, human-like random reply delay (platform min/max jitter + typing time, LINE replyToken-safe push fallback), appointment goals with acceptance detection and finalize, iCalendar (.ics) export + Google Calendar registration, and Markdown conversation summary reports (reports/{conversation_id}_{date}.md). Works fully offline with built-in sample conversations/events (is_sample: true); live sending requires TALKBRIDGE_ENABLE_LIVE=1. Not affiliated with LINE or X.",
+  "version": "0.1.0",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "talkbridge-mcp",
+      "version": "0.1.0",
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "TALKBRIDGE_ENABLE_LIVE",
+          "description": "Live send gate. 0 (default) = every reply, calendar registration and post is dry-run/recorded only. 1 + platform credentials are required for real sends.",
+          "isRequired": false,
+          "isSecret": false,
+          "default": "0",
+          "choices": ["0", "1"],
+          "placeholder": "0"
+        },
+        {
+          "name": "TALKBRIDGE_AUTO_REPLY",
+          "description": "24/7 auto-reply mode default (1=auto). Runtime set_auto_reply_mode tool overrides this.",
+          "isRequired": false,
+          "isSecret": false,
+          "default": "1",
+          "choices": ["0", "1"],
+          "placeholder": "1"
+        },
+        {
+          "name": "TALKBRIDGE_KILL_SWITCH",
+          "description": "Emergency kill switch (1 = stop all auto-replies, sends and calendar registration immediately).",
+          "isRequired": false,
+          "isSecret": false,
+          "default": "0",
+          "choices": ["0", "1"],
+          "placeholder": "0"
+        },
+        {
+          "name": "TALKBRIDGE_LINE_CHANNEL_ACCESS_TOKEN",
+          "description": "LINE Messaging API channel access token (reply/push). Optional — sample data is used without it.",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "TALKBRIDGE_LINE_CHANNEL_SECRET",
+          "description": "LINE channel secret used to verify X-Line-Signature (HMAC-SHA256) on POST /webhooks/line.",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "TALKBRIDGE_X_BEARER_TOKEN",
+          "description": "X API v2 OAuth 2.0 Bearer token (reads: mentions, DM events).",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "TALKBRIDGE_X_CONSUMER_KEY",
+          "description": "X API consumer key for OAuth 1.0a user-context signing (writes: tweet reply, DM send).",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "TALKBRIDGE_X_CONSUMER_SECRET",
+          "description": "X API consumer secret — also verifies x-twitter-webhooks-signature and answers CRC challenges on /webhooks/x.",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "TALKBRIDGE_X_ACCESS_TOKEN",
+          "description": "X API OAuth 1.0a access token.",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "TALKBRIDGE_X_ACCESS_TOKEN_SECRET",
+          "description": "X API OAuth 1.0a access token secret.",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "TALKBRIDGE_X_BOT_USER_ID",
+          "description": "Numeric user id of the bot's X account (self-message ignore, mention polling).",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "TALKBRIDGE_X_DAILY_BUDGET_USD",
+          "description": "Daily X API cost cap in USD (estimated unit costs: DM receive $0.010, DM send $0.015, mention reply $0.010, mention read $0.005).",
+          "isRequired": false,
+          "isSecret": false,
+          "default": "2.00",
+          "placeholder": "2.00"
+        },
+        {
+          "name": "TALKBRIDGE_X_DELAY_MIN_S",
+          "description": "Minimum random reply delay for X in seconds.",
+          "isRequired": false,
+          "isSecret": false,
+          "default": "5.0",
+          "placeholder": "5.0"
+        },
+        {
+          "name": "TALKBRIDGE_X_DELAY_MAX_S",
+          "description": "Maximum random reply delay for X in seconds.",
+          "isRequired": false,
+          "isSecret": false,
+          "default": "25.0",
+          "placeholder": "25.0"
+        },
+        {
+          "name": "TALKBRIDGE_LINE_DELAY_MIN_S",
+          "description": "Minimum random reply delay for LINE in seconds.",
+          "isRequired": false,
+          "isSecret": false,
+          "default": "1.5",
+          "placeholder": "1.5"
+        },
+        {
+          "name": "TALKBRIDGE_LINE_DELAY_MAX_S",
+          "description": "Maximum random reply delay for LINE in seconds (kept inside the replyToken safety margin).",
+          "isRequired": false,
+          "isSecret": false,
+          "default": "8.0",
+          "placeholder": "8.0"
+        },
+        {
+          "name": "TALKBRIDGE_TYPING_CPS",
+          "description": "Typing-speed addition: reply length / TALKBRIDGE_TYPING_CPS seconds, clamped within [min, max].",
+          "isRequired": false,
+          "isSecret": false,
+          "default": "12.0",
+          "placeholder": "12.0"
+        },
+        {
+          "name": "TALKBRIDGE_LLM_PROVIDER",
+          "description": "Optional LLM provider for FAQ-miss replies: auto | openai | gemini | off. Without keys, persona templates are used.",
+          "isRequired": false,
+          "isSecret": false,
+          "default": "auto",
+          "choices": ["auto", "openai", "gemini", "off"],
+          "placeholder": "auto"
+        },
+        {
+          "name": "TALKBRIDGE_OPENAI_API_KEY",
+          "description": "Optional OpenAI API key for LLM-generated replies.",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "TALKBRIDGE_GEMINI_API_KEY",
+          "description": "Optional Google Gemini API key for LLM-generated replies.",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "TALKBRIDGE_GOOGLE_CALENDAR_ACCESS_TOKEN",
+          "description": "Optional Google Calendar OAuth access token. When unset, confirmed appointments fall back to .ics + structured event JSON.",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "TALKBRIDGE_GOOGLE_CALENDAR_CREDENTIALS",
+          "description": "Optional Google Calendar credentials JSON string or file path ({access_token} or {refresh_token, client_id, client_secret}).",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "TALKBRIDGE_DB_PATH",
+          "description": "SQLite DB path holding conversations, messages, personas, FAQ rules, escalations, cost ledger, appointments and runtime state. Default ./data/talkbridge.db",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "filepath",
+          "placeholder": "./data/talkbridge.db"
+        },
+        {
+          "name": "TALKBRIDGE_AUTH_TOKEN",
+          "description": "Bearer token for remote HTTP transports (streamable-http/sse). /healthz and /webhooks/* are exempt.",
+          "isRequired": false,
+          "isSecret": true
+        }
+      ]
+    }
+  ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://mcp.example.com/mcp"
+    }
+  ],
+  "_meta": {
+    "io.modelcontextprotocol.registry/publisher-provided": {
+      "license": "MIT",
+      "openSource": true,
+      "language": "python",
+      "categories": ["sales", "customer-support", "messaging", "scheduling", "automation"],
+      "tags": [
+        "line-messaging-api",
+        "x-api",
+        "twitter-api",
+        "auto-reply",
+        "sales-closing",
+        "charming-tone",
+        "persona",
+        "faq",
+        "escalation",
+        "guardrails",
+        "cost-cap",
+        "kill-switch",
+        "human-like-delay",
+        "appointment-booking",
+        "icalendar",
+        "google-calendar",
+        "conversation-summary",
+        "mcp-server",
+        "for-sellers"
+      ]
+    }
+  }
+}

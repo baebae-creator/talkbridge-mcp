@@ -1,0 +1,60 @@
+# TalkBridge (talkbridge-mcp) v0.1.0 — 원격 MCP 서버 + 주기 워커
+#   사용: cp .env.example .env → TALKBRIDGE_AUTH_TOKEN 채우기 → docker compose up -d --build
+#   두 서비스가 같은 이미지와 /app/data · /app/reports 볼륨(SQLite DB·.ics·보고서)을 공유합니다.
+#   기본값은 드라이런(TALKBRIDGE_ENABLE_LIVE=0)입니다 — 라이브는 명시적으로 켜야 합니다.
+services:
+  mcp-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: talkbridge-mcp:0.1.0
+    container_name: talkbridge-mcp
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      TALKBRIDGE_DB_PATH: /app/data/talkbridge.db
+      TALKBRIDGE_ICS_DIR: /app/data/calendar
+      TALKBRIDGE_REPORTS_DIR: /app/reports
+      TALKBRIDGE_TRANSPORT: streamable-http
+      TALKBRIDGE_HOST: 0.0.0.0
+      TALKBRIDGE_PORT: "8000"
+    ports:
+      - "${TALKBRIDGE_PUBLISH_PORT:-8000}:8000"
+    volumes:
+      - talkbridge_data:/app/data
+      - talkbridge_reports:/app/reports
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  watch-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: talkbridge-mcp:0.1.0
+    container_name: talkbridge-worker
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      TALKBRIDGE_DB_PATH: /app/data/talkbridge.db
+      TALKBRIDGE_ICS_DIR: /app/data/calendar
+      TALKBRIDGE_REPORTS_DIR: /app/reports
+      TALKBRIDGE_WATCH_INTERVAL_SEC: "${TALKBRIDGE_WATCH_INTERVAL_SEC:-300}"
+    volumes:
+      - talkbridge_data:/app/data
+      - talkbridge_reports:/app/reports
+    command: ["python", "-m", "talkbridge_mcp.worker"]
+    depends_on:
+      mcp-server:
+        condition: service_healthy
+    healthcheck:
+      disable: true
+
+volumes:
+  talkbridge_data:
+  talkbridge_reports:

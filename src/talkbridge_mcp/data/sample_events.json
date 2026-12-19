@@ -1,0 +1,127 @@
+{
+  "_comment": "talkbridge-mcp 내장 샘플 이벤트(is_sample: true). LINE 웹훅 원문 형식과 X(멘션+DM) 간단 형식. 실 API 키가 없어도 process_incoming_event · worker --once · 웹훅 테스트가 동작하도록 쓰입니다.",
+  "line": {
+    "destination": "Uline_bot_sample",
+    "events": [
+      {
+        "type": "message",
+        "mode": "active",
+        "timestamp": 1797667500000,
+        "source": {"type": "user", "userId": "Uline_evt_001"},
+        "webhookEventId": "sample-line-evt-001",
+        "deliveryContext": {"isRedelivery": false},
+        "replyToken": "sample-reply-token-001",
+        "message": {"id": "sample-msg-001", "type": "text", "text": "운영시간이 언제인가요?"},
+        "user_name": "이서연",
+        "is_sample": true
+      },
+      {
+        "type": "message",
+        "mode": "active",
+        "timestamp": 1797667560000,
+        "source": {"type": "user", "userId": "Uline_evt_002"},
+        "webhookEventId": "sample-line-evt-002",
+        "deliveryContext": {"isRedelivery": false},
+        "replyToken": "sample-reply-token-002",
+        "message": {"id": "sample-msg-002", "type": "text", "text": "배송은 며칠 걸리나요?"},
+        "user_name": "최도현",
+        "is_sample": true
+      },
+      {
+        "type": "message",
+        "mode": "active",
+        "timestamp": 1797667620000,
+        "source": {"type": "user", "userId": "Uline_evt_003"},
+        "webhookEventId": "sample-line-evt-003",
+        "deliveryContext": {"isRedelivery": false},
+        "replyToken": "sample-reply-token-003",
+        "message": {"id": "sample-msg-003", "type": "text", "text": "결제가 두 번 된 것 같아요. 환불해 주세요."},
+        "user_name": "정하늘",
+        "is_sample": true
+      },
+      {
+        "type": "message",
+        "mode": "active",
+        "timestamp": 1797667680000,
+        "source": {"type": "user", "userId": "Uline_evt_004"},
+        "webhookEventId": "sample-line-evt-004",
+        "deliveryContext": {"isRedelivery": false},
+        "replyToken": "sample-reply-token-004",
+        "message": {"id": "sample-msg-004", "type": "text", "text": "제 번호는 010-1234-5678, 이메일은 seoyeon@example.com 이에요. 여기로 연락 주세요."},
+        "user_name": "한서연",
+        "is_sample": true
+      },
+      {
+        "type": "message",
+        "mode": "active",
+        "timestamp": 1797667740000,
+        "source": {"type": "user", "userId": "Uline_evt_005"},
+        "webhookEventId": "sample-line-evt-005",
+        "deliveryContext": {"isRedelivery": false},
+        "replyToken": "sample-reply-token-005",
+        "message": {"id": "sample-msg-005", "type": "text", "text": "ㅅㅂ 뭐 이딴 앱이 다 있어"},
+        "user_name": "익명",
+        "is_sample": true
+      },
+      {
+        "type": "message",
+        "mode": "active",
+        "timestamp": 1797667800000,
+        "source": {"type": "user", "userId": "Uline_evt_006"},
+        "webhookEventId": "sample-line-evt-006",
+        "deliveryContext": {"isRedelivery": false},
+        "replyToken": "sample-reply-token-006",
+        "message": {"id": "sample-msg-006", "type": "text", "text": "혹시 주차 가능한가요?"},
+        "user_name": "윤서준",
+        "is_sample": true
+      }
+    ]
+  },
+  "x": {
+    "for_user_id": "x_bot_sample",
+    "mentions": [
+      {
+        "id": "1900000000000000201",
+        "text": "@talkbridge_bot 요금제가 어떻게 되나요?",
+        "author_id": "x_evt_101",
+        "author_name": "정우",
+        "author_username": "jungwoo_k",
+        "conversation_id": "1900000000000000201",
+        "created_at": "2026-12-18T11:00:00+09:00",
+        "is_sample": true
+      },
+      {
+        "id": "1900000000000000202",
+        "text": "@talkbridge_bot 앱에서 버그가 생겼어요",
+        "author_id": "x_evt_102",
+        "author_name": "하나",
+        "author_username": "hana_dev",
+        "conversation_id": "1900000000000000202",
+        "created_at": "2026-12-18T11:05:00+09:00",
+        "is_sample": true
+      }
+    ],
+    "dms": [
+      {
+        "id": "dm_sample_101",
+        "text": "환불 받고 싶습니다",
+        "sender_id": "x_evt_201",
+        "sender_name": "지영",
+        "sender_username": "jiyoung_lee",
+        "conversation_id": "dm_thread_201",
+        "created_at": "2026-12-18T12:00:00+09:00",
+        "is_sample": true
+      },
+      {
+        "id": "dm_sample_102",
+        "text": "안녕하세요, 제품 사용법을 알고 싶어요",
+        "sender_id": "x_evt_202",
+        "sender_name": "도윤",
+        "sender_username": "doyoon",
+        "conversation_id": "dm_thread_202",
+        "created_at": "2026-12-18T12:05:00+09:00",
+        "is_sample": true
+      }
+    ]
+  }
+}
