@@ -34,14 +34,17 @@ def test_get_status_defaults(settings, session):
     assert st["auto_reply"]["mode"] == "auto" and st["auto_reply"]["source"] == "env"
     assert st["kill_switch"]["active"] is False
     assert st["live_gate"]["dry_run"] is True and st["live_gate"]["enable_live"] is False
-    assert st["x_budget"]["daily_budget_usd"] == 2.0 and st["x_budget"]["spent_today_usd"] == 0.0
+    assert st["x_budget"]["daily_budget_usd"] == 50.0 and st["x_budget"]["spent_today_usd"] == 0.0
     assert st["x_budget"]["unit_costs_usd"]["dm_receive"] == 0.010
     assert st["reply_speed"]["line"]["min_s"] == 1.5 and st["reply_speed"]["line"]["max_s"] == 8.0
     assert st["reply_speed"]["x"]["min_s"] == 5.0 and st["reply_speed"]["x"]["max_s"] == 25.0
     assert st["counts"]["conversations"] == 3 and st["counts"]["messages"] == 6
     assert st["counts"]["open_escalations"] == 1 and st["counts"]["sample_messages"] == 6
     assert st["is_sample"] is True
-    assert st["guard_limits"]["max_consecutive_auto_replies"] == 3
+    # 적극 세일즈 기본 — 연속 상한·일일 상한·쿨다운 모두 0(무제한/없음)
+    assert st["guard_limits"]["max_consecutive_auto_replies"] == 0
+    assert st["guard_limits"]["max_auto_replies_per_user_per_day"] == 0
+    assert st["guard_limits"]["cooldown_sec"] == 0
 
 
 def test_sample_conversations_and_history(settings, session):
@@ -220,8 +223,8 @@ def test_x_mention_and_dm_live_records_costs(monkeypatch, http_mock, session):
         rep = engine.get_cost_report(conn, settings, days=1)
         assert rep["today"]["total_usd"] == 0.025
         assert rep["x_budget"]["spent_today_usd"] == 0.025
-        assert abs(rep["x_budget"]["remaining_today_usd"] - 1.975) < 1e-9
-        assert rep["x_budget"]["utilization_pct"] == 1.2 or rep["x_budget"]["utilization_pct"] == 1.3  # 0.025/2.00=1.25 반올림
+        assert abs(rep["x_budget"]["remaining_today_usd"] - 49.975) < 1e-9
+        assert rep["x_budget"]["utilization_pct"] is not None and 0.0 <= rep["x_budget"]["utilization_pct"] <= 0.1  # 0.025/50.00=0.05%
         by_op = {o["operation"]: o for o in rep["by_operation"]}
         assert by_op["mention_reply"]["unit_cost_usd"] == 0.010 and by_op["dm_send"]["unit_cost_usd"] == 0.015
 
@@ -320,7 +323,10 @@ def test_unanswered_streak_escalation(monkeypatch, session):
 # ---------------------------------------------------------------------------
 # 루프 가드 · 킬 스위치 · 모드 · X 예산
 # ---------------------------------------------------------------------------
-def test_loop_guard_consecutive_cap(settings, session):
+def test_loop_guard_consecutive_cap(monkeypatch, session):
+    # 기본은 무제한(0) — 원할 때만 환경변수로 조인다
+    monkeypatch.setenv("TALKBRIDGE_MAX_CONSECUTIVE_AUTO_REPLIES", "3")
+    settings = config.get_settings()
     with session() as conn:
         for i in range(3):
             r = engine.process_incoming_event(conn, settings, line_event(f"evt-cap-{i}", "Ucap_001", "운영시간이 언제인가요?"))
@@ -579,8 +585,8 @@ def test_get_cost_report_aggregates(settings, session):
         assert rep["ok"] is True and rep["is_estimate"] is True
         assert rep["total_usd"] == 0.065 and rep["today"]["total_usd"] == 0.065
         assert rep["x_budget"]["spent_today_usd"] == 0.065
-        assert abs(rep["x_budget"]["remaining_today_usd"] - 1.935) < 1e-9
-        assert rep["x_budget"]["utilization_pct"] == 3.2 or rep["x_budget"]["utilization_pct"] == 3.3
+        assert abs(rep["x_budget"]["remaining_today_usd"] - 49.935) < 1e-9
+        assert rep["x_budget"]["utilization_pct"] is not None and 0.0 <= rep["x_budget"]["utilization_pct"] <= 0.2  # 0.065/50.00=0.13%
         assert rep["x_budget"]["cap_hit"] is False
         by_op = {o["operation"]: o for o in rep["by_operation"]}
         assert by_op["mention_reply"]["units"] == 2 and by_op["mention_reply"]["amount_usd"] == 0.02 and by_op["mention_reply"]["count"] == 1
@@ -647,3 +653,194 @@ def test_process_event_input_accepts_line_and_x_shapes(sample_events, settings, 
 
         with pytest.raises(ValueError):
             engine.process_event_input(conn, settings, {"foo": "bar"})
+
+
+# ---------------------------------------------------------------------------
+# 적극 세일즈 모드 기본값 · 말투 복제(Style Clone)
+# ---------------------------------------------------------------------------
+STYLE_SAMPLES = """안녕하세요! 오늘 날씨 진짜 좋네요ㅋㅋ
+저는 커피 좋아해요 ㅋㅋ
+이번 주말에 시간 돼요?
+ㅎㅎ 그럼 이따 연락 주세요~~
+아 맞다 내일 약속 몇 시였죠?
+진짜 궁금한 거 있으면 편하게 물어보세요 ㅋㅋ
+그니까요 저도 그렇게 생각해요
+오늘도 좋은 하루 보내세요 ㅋㅋ"""
+
+
+def test_aggressive_defaults_unlimited_loop_guard(monkeypatch, http_mock, session):
+    """기본값 — 연속 상한·일일 상한·쿨다운 없음(0=무제한), 같은 사용자에게 5번 연속 자동응답."""
+    settings = config.get_settings()
+    assert settings.max_consecutive_auto_replies == 0
+    assert settings.max_auto_replies_per_user_per_day == 0
+    assert settings.cooldown_sec == 0
+    assert settings.x_daily_budget_usd == 50.0
+    with session() as conn:
+        for i in range(5):
+            r = engine.process_incoming_event(conn, settings, line_event(f"evt-unlim-{i}", "Uunlim_001", "운영시간이 언제인가요?"))
+            assert r["action"] == "dry_run", i
+        conv = db.get_conversation(conn, "line:Uunlim_001")
+        assert conv["consecutive_auto_replies"] == 5
+        assert engine.list_escalations(conn, settings, status="all", platform="line")["count"] == 1  # 시드 샘플만
+
+
+def test_guard_env_aliases_bot_replies_and_cooldown_s(monkeypatch):
+    monkeypatch.delenv("TALKBRIDGE_COOLDOWN_SEC", raising=False)  # conftest 기본값 제거
+    monkeypatch.setenv("TALKBRIDGE_MAX_CONSECUTIVE_BOT_REPLIES", "2")
+    monkeypatch.setenv("TALKBRIDGE_COOLDOWN_S", "15")
+    s = config.get_settings()
+    assert s.max_consecutive_auto_replies == 2 and s.cooldown_sec == 15
+    # 기존 이름이 있으면 기존 이름이 우선
+    monkeypatch.setenv("TALKBRIDGE_MAX_CONSECUTIVE_AUTO_REPLIES", "7")
+    monkeypatch.setenv("TALKBRIDGE_COOLDOWN_SEC", "3")
+    s2 = config.get_settings()
+    assert s2.max_consecutive_auto_replies == 7 and s2.cooldown_sec == 3
+
+
+def test_x_budget_zero_is_unlimited(monkeypatch, http_mock, session):
+    monkeypatch.setenv("TALKBRIDGE_X_DAILY_BUDGET_USD", "0")
+    set_live_env(monkeypatch)
+    settings = config.get_settings()
+    assert settings.x_daily_budget_usd == 0.0
+    http_mock.add("POST", "/2/dm_conversations/with/x_unlim/messages", 200, {"data": {"dm_event_id": "dm_u1"}})
+    with session() as conn:
+        db.insert_cost(conn, "x", "dm_receive", units=1, unit_cost_usd=999.0, amount_usd=999.0)
+        bud = engine._x_budget_check(conn, settings, "dm_send")
+        assert bud["allowed"] is True and bud["unlimited"] is True and bud["remaining_today_usd"] is None
+        r = engine.process_incoming_event(conn, settings, x_dm("evt-bud-zero", "x_unlim", "운영시간이 언제인가요?"))
+        assert r["action"] == "replied" and r["reply"]["channel"] == "x_dm"
+        st = engine.get_status(conn, settings)
+        assert st["x_budget"]["unlimited"] is True and st["x_budget"]["remaining_today_usd"] is None and st["x_budget"]["cap_hit"] is False
+        rep = engine.get_cost_report(conn, settings, days=1)
+        assert rep["x_budget"]["unlimited"] is True and rep["x_budget"]["remaining_today_usd"] is None
+
+
+def test_charming_decline_followup_then_second_decline_backs_off(settings, session):
+    """적극 세일즈 — 첫 망설임·거절에는 대안 날짜·장소를 제시하며 밀당, 두 번째 거절에는 매너 있게 물러난다."""
+    with session() as conn:
+        goal = engine.set_appointment_goal(conn, settings, platform="line", user_id="Ufollow_001", title="카페 미팅", date="2026-12-24", time_start="15:00", duration_minutes=60, location="스타벅스")
+        appt_id = goal["appointment"]["appointment_id"]
+        cid = "line:Ufollow_001"
+
+        r1 = engine.process_incoming_event(conn, settings, line_event("evt-fl-1", "Ufollow_001", "그날은 어려워요. 다른 시간으로 해주세요"))
+        assert r1["action"] == "appointment_declined_followup" and r1["reason"] == "appointment_goal_declined_alternative_offered"
+        text = r1["reply"]["text"]
+        assert "12월 25일 (금)" in text and "12월 27일 (일)" in text  # 12/24 기준 +1일, +3일 대안
+        assert "스타벅스 말고 다른 곳도 괜찮아요" in text and "어떤 날이 좋으세요" in text
+        assert r1["reply"]["source"] == "appointment_declined_followup" and r1["reply"]["status"] == "dry_run"
+        assert r1["acceptance"]["soft_decline"] is True and r1["acceptance"]["opt_out"] is False
+        appt = db.get_appointment(conn, appt_id)
+        assert appt["status"] == "proposed" and appt["meta"]["decline_followups"] == 1
+
+        # sim 미리보기 — 대안을 아직 안 쓴 새 약속에서는 첫 거절에 followup 예고
+        engine.set_appointment_goal(conn, settings, platform="line", user_id="Usim_goal", title="미팅", date="2026-12-24", time_start="15:00", location="스타벅스")
+        sim = engine.simulate_reply(conn, settings, platform="line", text="그날은 어려워요", conversation_id="line:Usim_goal")
+        assert sim["decision"] == "appointment_decline_followup" and sim["would_decline_followup"] is True
+        assert "12월 25일 (금)" in sim["reply_text"]
+        # 이미 대안 1회 제시된 대화 → followup 아님
+        sim_done = engine.simulate_reply(conn, settings, platform="line", text="그래도 어려워요", conversation_id=cid)
+        assert sim_done["would_decline_followup"] is False
+
+        # 두 번째 거절 → 물러서기
+        r2 = engine.process_incoming_event(conn, settings, line_event("evt-fl-2", "Ufollow_001", "그래도 그날은 안 돼요"))
+        assert r2["action"] == "appointment_declined" and r2["reason"] == "appointment_goal_declined"
+        assert r2["reply"]["text"] == persona_mod.decline_reply_text(persona_mod.DEFAULT_PERSONA)
+        assert "조르지 않을게요" in r2["reply"]["text"]
+        appt2 = db.get_appointment(conn, appt_id)
+        assert appt2["status"] == "proposed" and appt2["meta"]["last_decline"] == "soft_after_followup"
+
+
+def test_charming_decline_opt_out_and_abuse_do_not_persist(settings, session):
+    """명시적 수신거부·강한 욕설에는 대안 제시 없이 물러난다(욕설은 에스컬레이션)."""
+    with session() as conn:
+        goal = engine.set_appointment_goal(conn, settings, platform="line", user_id="Uopt_001", title="카페 미팅", date="2026-12-24", time_start="15:00", location="스타벅스")
+        appt_id = goal["appointment"]["appointment_id"]
+        out = engine.process_incoming_event(conn, settings, line_event("evt-opt-1", "Uopt_001", "관심 없어요. 연락하지 마세요"))
+        assert out["action"] == "appointment_declined" and out["reason"] == "appointment_goal_opted_out"
+        assert out["acceptance"]["opt_out"] is True and out["acceptance"]["soft_decline"] is False
+        assert "어떤 날이" not in out["reply"]["text"] and "조르지 않을게요" in out["reply"]["text"]
+        appt = db.get_appointment(conn, appt_id)
+        assert appt["meta"]["last_decline"] == "opt_out" and appt["meta"].get("decline_followups") is None
+        assert db.get_conversation(conn, "line:Uopt_001")["meta"].get("opted_out_at")
+
+        engine.set_appointment_goal(conn, settings, platform="line", user_id="Uabuse_002", title="미팅", date="2026-12-24", time_start="15:00", location="카페")
+        ab = engine.process_incoming_event(conn, settings, line_event("evt-abuse-2", "Uabuse_002", "ㅅㅂ 꺼져"))
+        assert ab["action"] == "escalated" and "abuse" in ab["escalation"]["triggers"]
+        assert ab["reply"]["source"] == "escalation_ack"
+        assert "어떤 날이" not in ab["reply"]["text"]
+        # 욕설 + 거절 표현이 섞여도 밀당하지 않고 에스컬레이션
+        ab2 = engine.process_incoming_event(conn, settings, line_event("evt-abuse-3", "Uabuse_002", "ㅅㅂ 그날은 안 돼요"))
+        assert ab2["action"] == "escalated" and "abuse" in ab2["escalation"]["triggers"]
+
+
+def test_friendly_tone_backs_off_on_first_decline(settings, session):
+    with session() as conn:
+        engine.configure_persona(conn, settings, tone_preset="friendly")
+        engine.set_appointment_goal(conn, settings, platform="line", user_id="Ufr_001", title="미팅", date="2026-12-24", time_start="15:00", location="카페")
+        r = engine.process_incoming_event(conn, settings, line_event("evt-fr-1", "Ufr_001", "그날은 어려워요"))
+        assert r["action"] == "appointment_declined" and r["reason"] == "appointment_goal_declined"
+        assert r["reply"]["text"] == persona_mod.decline_reply_text({"tone_preset": "friendly"})
+
+
+def test_learn_style_profile_and_simulate_reply_reflects_style(settings, session):
+    with session() as conn:
+        res = engine.learn_style_profile(conn, settings, STYLE_SAMPLES)
+        assert res["ok"] is True and res["tone_preset"] == "my_style" and res["overlay"] is False
+        prof = res["style_profile"]
+        assert prof["sample_count"] == 8 and prof["formality"] == "존댓말" and prof["speech_level"] == "해요체"
+        assert prof["endings"][0]["ending"] == "~요"
+        assert prof["laugh"]["dominant"] == "ㅋㅋ" and prof["laugh"]["sentence_rate"] >= 0.5
+        assert any(f["word"] == "진짜" for f in prof["fillers"])
+        assert 5 <= len(res["few_shot_examples"]) <= 10
+        assert prof["punctuation"]["period_rate"] == 0.0
+        assert "ㅋㅋ" in prof["summary"] and "~요" in prof["summary"]
+
+        # DB personas 테이블에 저장됨
+        saved = db.get_persona(conn, "default")
+        assert saved["tone_preset"] == "my_style" and saved["style_profile"]["laugh"]["dominant"] == "ㅋㅋ"
+        assert saved["few_shot_examples"] == res["few_shot_examples"]
+
+        # simulate_reply — LLM 없이도 템플릿 폴백에 말투 반영(ㅋㅋ 등)
+        sim = engine.simulate_reply(conn, settings, platform="line", text="운영시간이 언제인가요?")
+        assert sim["ok"] is True and sim["tone_preset"] == "my_style"
+        assert sim["has_style_profile"] is True and sim["style_clone"] is True
+        assert "운영시간은 평일 09:00~18:00" in sim["reply_text"]
+        assert "ㅋㅋ" in sim["reply_text"]
+        assert "웃음 표현 ㅋㅋ" in sim["style_applied"]
+
+        # 실제 수신 이벤트(dry_run) 답장에도 반영
+        r = engine.process_incoming_event(conn, settings, line_event("evt-style-1", "Ustyle_001", "운영시간이 언제인가요?"))
+        assert r["action"] == "dry_run" and "ㅋㅋ" in r["reply"]["text"]
+
+        # clone_my_style 별칭 = 톤 위에 지문 오버레이(charming)
+        ov = engine.clone_my_style(conn, settings, STYLE_SAMPLES, tone_preset="charming")
+        assert ov["ok"] is True and ov["tone_preset"] == "charming" and ov["overlay"] is True
+        sim2 = engine.simulate_reply(conn, settings, platform="line", text="운영시간이 언제인가요?")
+        assert sim2["tone_preset"] == "charming" and "ㅋㅋ" in sim2["reply_text"]
+
+        # 샘플 부족 → ValidationError
+        bad = engine.learn_style_profile(conn, settings, "안녕 하나뿐")
+        assert bad["ok"] is False and bad["error"] == "ValidationError"
+
+        # configure_persona(clear_style_profile=True) → 지문 제거
+        cleared = engine.configure_persona(conn, settings, clear_style_profile=True)
+        assert cleared["ok"] is True and cleared["persona"]["has_style_profile"] is False
+        assert db.get_persona(conn, "default")["style_profile"] == {}
+
+
+def test_style_clone_llm_prompt_injects_profile_and_few_shot(monkeypatch, http_mock, session):
+    monkeypatch.setenv("TALKBRIDGE_OPENAI_API_KEY", "sk-style-test")
+    settings = config.get_settings()
+    http_mock.add("POST", "/chat/completions", 200, {"choices": [{"message": {"content": "주차는 2시간 무료예요 ㅋㅋ"}}]})
+    with session() as conn:
+        engine.learn_style_profile(conn, settings, STYLE_SAMPLES)
+        sim = engine.simulate_reply(conn, settings, platform="line", text="주차 되나요?")
+        assert sim["reply_source"] == "llm" and sim["reply_text"] == "주차는 2시간 무료예요 ㅋㅋ"
+        assert "llm_prompt_style_clone" in sim["style_applied"]
+        body = http_mock.json_body(http_mock.calls_to("/chat/completions")[0])
+        system = body["messages"][0]["content"]
+        assert "[말투 지문 — 내 말투 복제(Style Clone)]" in system
+        assert "[실제 대화 예시 — Few-shot]" in system
+        assert "안녕하세요! 오늘 날씨 진짜 좋네요ㅋㅋ" in system  # few-shot 원문 포함
+        assert "~요" in system and "ㅋㅋ" in system and "진짜" in system
+        assert "[톤 지침 — my_style]" in system and "[응대 원칙]" in system  # 톤 지침·응대 원칙도 유지

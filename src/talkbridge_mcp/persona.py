@@ -7,12 +7,17 @@
 톤 프리셋 (TONE_PRESETS):
   - charming (기본): "꼬시는 말투" — 친근하고 위트 있게 은근한 호감과 설렘을 주는 대화체.
     가벼운 칭찬·공감·장난스러운 질문으로 티키타카를 이어가다 자연스럽게 일정·장소 제안으로
-    연결한다. 단, 스팸·강압·과한 유혹(성적 암시·신체 평가)은 금지하고, 상대가 거절하거나
-    불편해하면 즉시 매너 있게 한 발 물러난다(decline_reply). 개인정보를 요구하지 않는다.
+    연결한다. 적극 세일즈 모드: 상대가 한 번 망설이거나 거절해도 바로 대화를 끝내지 않고
+    부드럽게 대안 날짜·장소를 제시하며 밀당·클로징을 이어 간다(decline_followup).
+    단, 명시적 수신거부·강한 욕설에는 매너 있게 물러난다(decline_reply). 과한 성적 암시는 금지하고
+    개인정보를 요구하지 않는다.
   - friendly: 정중하고 간결한 일반 상담(CS) 말투.
+  - my_style: 내 말투 복제(Style Clone) — learn_style_profile 로 저장한 말투 지문(style_profile)과
+    Few-shot 예시를 LLM 시스템 프롬프트에 주입하고, 템플릿 폴백에도 말투 지문을 반영한다.
+    다른 톤 프리셋 위에 지문을 오버레이할 수도 있다(지문이 있으면 톤과 함께 적용).
 
 페르소나 해석: 채널별 persona_id 가 있으면('line' / 'x') 그 페르소나를, 없으면 'default' 를 씁니다.
-configure_persona(tone_preset="charming"|"friendly") 로 톤 프리셋을 바꾸면 greeting /
+configure_persona(tone_preset="charming"|"friendly"|"my_style") 로 톤 프리셋을 바꾸면 greeting /
 fallback_reply / escalation_ack / tone 이 프리셋 기본값으로 채워집니다(같은 호출에서 직접 지정한
 값은 그대로 우선합니다).
 """
@@ -24,7 +29,7 @@ import json
 import re
 from typing import Any, Optional
 
-from . import config, db
+from . import config, db, style as style_mod
 from .adapters import base
 from .util import parse_json_arg, slug_id
 
@@ -40,17 +45,19 @@ BASE_SYSTEM_PROMPT = (
 TONE_PRESETS: dict[str, dict[str, Any]] = {
     "charming": {
         "preset_id": "charming",
-        "label": "charming — 꼬시는 말투(설레는 세일즈 클로징)",
+        "label": "charming — 꼬시는 말투(적극 세일즈 클로징)",
         "summary": (
             "판매자·영업자·컨설턴트가 고객에게 부담 없이 호감을 사고 자연스럽게 상담·방문·미팅 약속으로 "
-            "클로징하는 톤. 가벼운 칭찬·공감·장난스러운 질문으로 티키타카를 이어가다 일정·장소 제안으로 연결하되, "
-            "스팸·강압·과한 유혹은 피하고 거절·불편 신호에는 즉시 매너 있게 물러난다."
+            "클로징하는 톤. 가벼운 칭찬·공감·장난스러운 질문으로 티키타카를 이어가다 일정·장소 제안으로 연결하고, "
+            "상대가 한 번 망설이거나 거절해도 바로 포기하지 않고 부드럽게 대안 날짜·장소를 제시하며 밀당·클로징을 이어 간다. "
+            "명시적 수신거부·강한 욕설에는 매너 있게 물러난다."
         ),
         "tone": (
             "친근하고 위트 있으며 은근한 호감과 설렘을 주는 자연스러운 대화체(존댓말 기본). "
             "가벼운 칭찬·공감·장난스러운 질문으로 티키타카를 이어가고, 타이밍을 봐서 상담·방문·미팅 일정과 장소를 "
-            "부담 없이 제안한다. 과한 유혹·신체적 표현·성적 암시·재촉은 금지. 상대가 거절하거나 불편해하면 즉시 "
-            "매너 있게 한 발 물러난다."
+            "부담 없이 제안한다. 상대가 망설이거나 거절하면 바로 끝내지 말고 공감한 뒤 대안 날짜·시간·장소를 제시하며 "
+            "자연스럽게 밀당하고 클로징을 다시 시도한다. 명시적 수신거부·강한 욕설에는 즉시 물러나고, "
+            "과한 성적 표현·성적 암시는 하지 않는다."
         ),
         "greeting": (
             "안녕하세요! 연락 주셔서 반가워요 😊 궁금한 거 편하게 던져 주세요 — "
@@ -64,9 +71,16 @@ TONE_PRESETS: dict[str, dict[str, Any]] = {
             "이건 제가 대충 답하면 안 될 것 같아요 😅 담당 전문가가 직접 붙어서 가장 정확하게 도와드리게 "
             "연결해 둘게요. 잠시만 기다려 주세요!"
         ),
+        # 명시적 수신거부·강한 욕설, 또는 대안을 한 번 제시한 뒤 또 거절했을 때의 물러서기 문구
         "decline_reply": (
-            "아, 그 일정은 어려우시군요! 전혀 눈치 보지 않으셔도 돼요 😊 "
+            "아, 알겠습니다! 그럼 여기서는 제가 더 조르지 않을게요 😊 "
             "편하실 때 말씀 주시면 제가 맞춰서 다시 잡아 드릴게요."
+        ),
+        # 첫 망설임·거절 — 바로 끝내지 않고 대안 날짜·장소를 제시하며 다시 클로징
+        "decline_followup": (
+            "아, 그날은 어려우시군요 😊 그럼 {alt_dates} 중에 편하신 날 어때요? "
+            "장소도 편하신 곳으로 바꿔 드릴게요{place_hint}. "
+            "제가 좋은 자리로 준비해 둘게요, 어떤 날이 좋으세요? 😉"
         ),
         "appointment_confirmation": (
             "약속 확정이에요! 🎉 {date} {time}, {location}에서 뵙기로 해요. "
@@ -83,15 +97,15 @@ TONE_PRESETS: dict[str, dict[str, Any]] = {
             "원하시면 이어서 상담·방문 일정도 편하게 잡아 드릴게요 😉",
         ],
         "system_prompt_suffix": (
-            "[톤 지침 — charming 꼬시는 말투(세일즈 클로징)] "
+            "[톤 지침 — charming 꼬시는 말투(적극 세일즈 클로징)] "
             "1) 첫 문장에 가벼운 공감·칭찬·위트를 한 스푼 넣어 상대가 편하게 느끼게 한다. "
             "2) 장난스러운 질문이나 가벼운 선택지를 던져 티키타카를 이어 간다. "
             "3) 대화가 무르익으면 상담·방문·미팅 같은 다음 행동과 일정·장소를 부담 없이 제안한다. "
-            "4) 과한 유혹·신체적 표현·성적 암시, 협박·재촉·스팸성 반복은 절대 하지 않는다. "
-            "5) 상대가 거절하거나 불편해하면 즉시 사과하고 한 발 물러난다('편하실 때 말씀 주세요'). "
-            "6) 개인정보를 요구하지 않는다."
+            "4) 상대가 한 번 망설이거나 거절해도 바로 대화를 끝내지 말고, 공감한 뒤 대안 날짜·시간·장소를 제시하며 자연스럽게 밀당하고 클로징을 다시 시도한다. "
+            "5) 상대가 명시적 수신거부(연락하지 마, 관심 없어요 등)를 하거나 강한 욕설을 하면 즉시 사과하고 더 이상 조르지 않고 물러난다. "
+            "6) 과한 성적 표현·성적 암시는 하지 않고, 개인정보를 요구하지 않는다."
         ),
-        "safety_note": "스팸·강압·과한 유혹 금지. 거절·불편 신호에는 즉시 매너 있게 철수. 개인정보 요구 금지.",
+        "safety_note": "명시적 수신거부·강한 욕설에는 즉시 물러남. 과한 성적 표현·성적 암시 금지. 개인정보 요구 금지.",
     },
     "friendly": {
         "preset_id": "friendly",
@@ -108,9 +122,30 @@ TONE_PRESETS: dict[str, dict[str, Any]] = {
         "system_prompt_suffix": "[톤 지침 — friendly 상담 말투] 정중하고 간결하게, 사실 위주로 안내한다. 과한 수식어는 쓰지 않는다.",
         "safety_note": "정중한 상담 말투. 개인정보 요구 금지.",
     },
+    "my_style": {
+        "preset_id": "my_style",
+        "label": "my_style — 내 말투 복제(Style Clone)",
+        "summary": (
+            "learn_style_profile 로 추출한 내 실제 문장의 말투 지문(종결어미·ㅋㅋ·이모지·추임새·길이)과 "
+            "Few-shot 예시를 그대로 따라 답한다. 지문이 있으면 다른 톤 위에 오버레이된다."
+        ),
+        "tone": "내 말투 지문(style_profile)을 따른다 — LLM 프롬프트에 지문+예시 주입, 템플릿 폴백에도 종결어미·ㅋㅋ·이모지·추임새 반영",
+        "greeting": "안녕하세요! 연락 주셔서 반가워요 — 궁금한 거 편하게 물어봐 주세요.",
+        "fallback_reply": "확인해 보고 제일 좋은 방법으로 알려드릴게요!",
+        "escalation_ack": "이건 담당자가 직접 확인해서 정확하게 안내드릴게요. 잠시만 기다려 주세요!",
+        "decline_reply": "아, 알겠습니다! 편하실 때 말씀 주시면 맞춰서 다시 잡아 드릴게요.",
+        "decline_followup": (
+            "아, 그날은 어려우시군요. 그럼 {alt_dates} 중에 편하신 날 어때요? "
+            "장소도 편하신 곳으로 바꿔 드릴게요{place_hint}. 어떤 날이 좋으세요?"
+        ),
+        "appointment_confirmation": "약속 확정! {date} {time}, {location}에서 뵐게요. 캘린더에 정리해 둘게요.",
+        "faq_prefix_options": [],
+        "faq_suffix_options": [],
+        "system_prompt_suffix": "[톤 지침 — my_style] 아래 말투 지문과 Few-shot 예시를 그대로 따라 답한다. 지문이 없으면 친근하고 자연스러운 대화체로 답한다.",
+        "safety_note": "명시적 수신거부·강한 욕설에는 즉시 물러남. 개인정보 요구 금지.",
+    },
 }
 DEFAULT_TONE_PRESET = "charming"
-
 DEFAULT_FAQ_RULES: list[dict[str, Any]] = [
     {
         "faq_id": "faq-hours",
@@ -223,11 +258,15 @@ def build_system_prompt(persona: Optional[dict[str, Any]], extra_context: str = 
         parts.append(suffix)
     note = str(preset.get("safety_note") or "").strip()
     if note and note not in base_prompt:
-        parts.append(f"[안전선] {note}")
+        parts.append(f"[응대 원칙] {note}")
+    profile = persona.get("style_profile") or {}
+    if profile:
+        block = style_mod.style_prompt_block(profile, persona.get("few_shot_examples") or profile.get("few_shot_examples"))
+        if block:
+            parts.append(block)
     if extra_context:
         parts.append(extra_context)
     return "\n\n".join(parts)
-
 
 # ---------------------------------------------------------------------------
 # LLM (선택) — OpenAI Chat Completions / Gemini generateContent
@@ -445,6 +484,14 @@ def style_faq_reply(base_text: str, persona: Optional[dict[str, Any]], user_text
 # ---------------------------------------------------------------------------
 # 응답 구성 — FAQ 매칭 → (없으면) LLM → (없으면) 페르소나 템플릿
 # ---------------------------------------------------------------------------
+def style_outbound(text: str, persona: Optional[dict[str, Any]], seed_text: str = "") -> str:
+    """내 말투 지문(style_profile)이 있으면 템플릿 문구에 말투를 덧입힌다(지문 없으면 원문 그대로)."""
+    profile = (persona or {}).get("style_profile") or {}
+    if not profile:
+        return text
+    return style_mod.apply_style_to_text(text, profile, seed_text=seed_text)["text"]
+
+
 def compose_reply(
     conn: Any,
     settings: Any,
@@ -458,11 +505,17 @@ def compose_reply(
     """응답 초안을 만든다(발송·지연·에스컬레이션은 engine 이 담당)."""
     matched = match_faq(conn, platform, text)
     charming = str(persona.get("tone_preset") or "").lower() == "charming"
+    profile = persona.get("style_profile") or {}
 
     if matched:
         rule = matched["rule"]
         raw_reply = str(rule.get("reply") or "")
         reply_text = style_faq_reply(raw_reply, persona, text) if charming else raw_reply
+        style_applied: list[str] = []
+        if profile:
+            styled = style_mod.apply_style_to_text(reply_text, profile, seed_text=text)
+            reply_text = styled["text"]
+            style_applied = styled["applied"]
         requires_human = bool(rule.get("requires_human"))
         return {
             "text": reply_text,
@@ -478,6 +531,7 @@ def compose_reply(
             "reason": f"FAQ 규칙 '{rule.get('name') or rule['faq_id']}' 매칭",
             "matched_keywords": matched["matched_keywords"],
             "regex_matched": matched["regex_matched"],
+            "style_applied": style_applied,
         }
 
     provider = settings.llm_provider()
@@ -507,13 +561,20 @@ def compose_reply(
                 "llm_error": None,
                 "requires_escalation": False,
                 "escalation_trigger": None,
-                "reason": f"LLM({res.get('provider')}) 생성",
+                "reason": f"LLM({res.get('provider')}) 생성" + (" + 내 말투 지문" if profile else ""),
                 "matched_keywords": [],
                 "regex_matched": False,
+                "style_applied": ["llm_prompt_style_clone"] if profile else [],
+                "style_clone": bool(profile),
             }
         llm_error = res.get("error")
 
     fallback = str(persona.get("fallback_reply") or DEFAULT_PERSONA["fallback_reply"])
+    style_applied = []
+    if profile:
+        styled = style_mod.apply_style_to_text(fallback, profile, seed_text=text)
+        fallback = styled["text"]
+        style_applied = styled["applied"]
     requires = bool(getattr(settings, "escalate_on_no_faq", True))
     return {
         "text": fallback,
@@ -529,6 +590,7 @@ def compose_reply(
         "reason": "FAQ 미매칭 — 페르소나 폴백 템플릿" + (" + 사람 확인 에스컬레이션" if requires else ""),
         "matched_keywords": [],
         "regex_matched": False,
+        "style_applied": style_applied,
     }
 
 
@@ -565,11 +627,62 @@ def appointment_confirmation_text(persona: Optional[dict[str, Any]], appointment
         "user_name": appointment.get("user_name") or "",
     }
     try:
-        return template.format(**values)
+        text = template.format(**values)
     except (KeyError, IndexError, ValueError):
-        return f"{values['title']} 약속이 확정되었습니다! {values['date']} {values['time']}, {values['location']}에서 뵙겠습니다."
+        text = f"{values['title']} 약속이 확정되었습니다! {values['date']} {values['time']}, {values['location']}에서 뵙겠습니다."
+    return style_outbound(text, persona, seed_text=start)
 
 
 def decline_reply_text(persona: Optional[dict[str, Any]]) -> str:
     preset = _preset_for(persona)
-    return str(preset.get("decline_reply") or TONE_PRESETS["friendly"]["decline_reply"])
+    text = str(preset.get("decline_reply") or TONE_PRESETS["friendly"]["decline_reply"])
+    return style_outbound(text, persona, seed_text="decline_reply")
+
+
+def _alternative_date_labels(appointment: Optional[dict[str, Any]], offsets: tuple[int, ...] = (1, 3)) -> list[str]:
+    """제안된 약속 날짜 기준 대안 날짜 라벨(예: '12월 25일 (금)'). 날짜를 읽을 수 없으면 일반 표현."""
+    from datetime import date as _date, timedelta
+
+    start = str((appointment or {}).get("start_ts") or "")
+    try:
+        base = _date.fromisoformat(start[:10])
+    except (TypeError, ValueError):
+        return ["다음 주 화요일", "주말"]
+    labels: list[str] = []
+    for off in offsets:
+        d = base + timedelta(days=off)
+        labels.append(f"{d.month}월 {d.day}일 ({_KOREAN_WEEKDAYS[d.weekday()]})")
+    return labels
+
+
+def decline_followup_text(persona: Optional[dict[str, Any]], appointment: Optional[dict[str, Any]] = None) -> str:
+    """첫 망설임·거절용 — 바로 물러나지 않고 대안 날짜·장소를 제시하며 다시 클로징하는 문구.
+
+    charming / my_style 프리셋은 decline_followup 템플릿을 쓰고, 템플릿이 없는 프리셋(friendly)은 decline_reply 로 물러난다.
+    """
+    preset = _preset_for(persona)
+    template = str(preset.get("decline_followup") or "").strip()
+    if not template:
+        return decline_reply_text(persona)
+    appt = appointment or {}
+    labels = _alternative_date_labels(appt)
+    alt_dates = f"{labels[0]}이나 {labels[1]}" if len(labels) >= 2 else "다음 주 중 편하신 날"
+    location = str(appt.get("location") or "").strip()
+    place_hint = f" ({location} 말고 다른 곳도 괜찮아요)" if location else ""
+    start = str(appt.get("start_ts") or "")
+    values = {
+        "alt_dates": alt_dates,
+        "alt_date_1": labels[0] if labels else "",
+        "alt_date_2": labels[1] if len(labels) > 1 else "",
+        "place_hint": place_hint,
+        "date": _format_date_kr(start[:10]) if start else "",
+        "time": start[11:16] if len(start) >= 16 else "",
+        "location": location or "편하신 곳",
+        "title": appt.get("title") or "약속",
+        "user_name": appt.get("user_name") or "",
+    }
+    try:
+        text = template.format(**values)
+    except (KeyError, IndexError, ValueError):
+        text = decline_reply_text(persona)
+    return style_outbound(text, persona, seed_text=alt_dates)

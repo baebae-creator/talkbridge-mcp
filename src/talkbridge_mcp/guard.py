@@ -5,9 +5,11 @@
     욕설·페르소나 금칙어도 마스킹한다.
   - 환불/분쟁/결제오류/욕설/금칙어/PII/연속 미답변 은 자동응답 대신 에스컬레이션 큐로 보낸다
     (안내 답장 옵션 — TALKBRIDGE_ESCALATION_ACK_ENABLED).
-  - 봇 자기 메시지 무시 · 중복 이벤트 무시 · 연속 자동응답 상한 · 유저 일일 상한 · 쿨다운은
-    engine.process_incoming_event 에서 이 모듈의 도우미를 이용해 강제한다.
-  - 킬 스위치: TALKBRIDGE_KILL_SWITCH=1 · STOP 파일 · set_kill_switch 도구(DB runtime_state).
+  - 봇 자기 메시지 무시 · 중복 이벤트 무시는 항상 유지. 연속 자동응답 상한 · 유저 일일 상한 · 쿨다운은
+    기본 무제한/0 이고, 원할 때만 설정으로 조인다(engine.process_incoming_event 에서 강제).
+  - 킬 스위치: TALKBRIDGE_KILL_SWITCH=1 · STOP 파일 · set_kill_switch 도구(DB runtime_state) — 항상 유지.
+  - 약속 거절 감지: 가벼운 망설임·거절(NEGATIVE_PHRASES)과 명시적 수신거부(OPT_OUT_PHRASES)를 구분한다.
+    전자는 적극 세일즈 모드에서 대안을 제시하며 한 번 더 클로징하고, 후자(또는 강한 욕설)에는 바로 물러난다.
 """
 
 from __future__ import annotations
@@ -210,23 +212,46 @@ NEGATIVE_PHRASES: list[str] = [
     "다른 곳", "다른 장소", "변경", "미뤄", "취소", "별로", "안 될 것", "안될 것", "못 해요", "못해요",
     "안 되겠", "안되겠", "no", "cannot", "can't",
 ]
+# 명시적 수신거부·강한 거절 — 적극 세일즈 모드에서도 밀지 않고 매너 있게 물러난다.
+OPT_OUT_PHRASES: list[str] = [
+    "연락하지 마", "연락하지 말", "연락 그만", "연락하지 않을게", "연락하지 않겠", "연락 사절",
+    "메시지 보내지 마", "메시지 그만", "문자 보내지 마", "문자 그만", "보내지 마세요", "보내지 마",
+    "그만 보내", "그만 연락", "그만하세요", "그만해 주세요", "그만해주세요", "그만해",
+    "수신거부", "수신 거부", "차단할게", "차단할게요", "차단해 주세요", "차단해주세요", "차단해",
+    "스팸 신고", "신고할게", "신고할게요", "신고하겠",
+    "관심 없어요", "관심 없습니다", "관심없어요", "관심없습니다", "관심 없다", "관심없다",
+    "필요 없어요", "필요없어요", "필요 없습니다", "필요없습니다",
+    "사지 않을게요", "구매 안 해요", "구매 안해요", "거래 안 해요", "거래 안해요", "다시 연락하지",
+    "unsubscribe", "opt out", "opt-out", "do not contact", "don't contact", "do not message", "don't message",
+    "do not text", "don't text", "stop messaging", "stop sending", "stop contacting", "leave me alone",
+    "not interested", "no thanks", "no thank you", "block you", "report you",
+]
 TIME_HINT_PATTERN = re.compile(
     r"(\d{1,2}\s*시(\s*\d{1,2}\s*분)?|\d{1,2}:\d{2}|오전|오후|아침|점심|저녁|내일|모레|월요일|화요일|수요일|목요일|금요일|토요일|일요일|주말|다음\s*주)"
 )
 
 
 def detect_appointment_acceptance(text: str) -> dict[str, Any]:
-    """상대방 메시지에서 약속 수락/거절 의도를 감지한다."""
+    """상대방 메시지에서 약속 수락 / 가벼운 거절(망설임) / 명시적 수신거부 의도를 감지한다.
+
+    - negative: 가벼운 거절·망설임 (예: "그날은 어려워요", "다른 시간으로")
+    - opt_out:  명시적 수신거부·강한 거절 (예: "연락하지 마세요", "관심 없어요") — 밀지 않고 물러난다
+    - soft_decline: negative 이지만 opt_out 은 아님 — charming 이면 대안을 제시하며 한 번 더 클로징
+    """
     raw = str(text or "")
     lower = raw.lower()
+    opt_out_hits = [p for p in OPT_OUT_PHRASES if p.lower() in lower]
     negative_hits = [p for p in NEGATIVE_PHRASES if p.lower() in lower]
     positive_hits = [p for p in ACCEPT_PHRASES if p.lower() in lower]
     time_hints = [m.group(0).strip() for m in TIME_HINT_PATTERN.finditer(raw)]
-    accepted = bool(positive_hits) and not negative_hits
+    accepted = bool(positive_hits) and not negative_hits and not opt_out_hits
     return {
         "accepted": accepted,
-        "negative": bool(negative_hits),
-        "matched": positive_hits[:5] if accepted else negative_hits[:5],
+        "negative": bool(negative_hits) or bool(opt_out_hits),
+        "opt_out": bool(opt_out_hits),
+        "soft_decline": (bool(negative_hits) or bool(opt_out_hits)) and not opt_out_hits,
+        "matched": positive_hits[:5] if accepted else (opt_out_hits[:5] if opt_out_hits else negative_hits[:5]),
+        "opt_out_matched": opt_out_hits[:5],
         "time_hints": time_hints[:5],
         "has_time_hint": bool(time_hints),
     }

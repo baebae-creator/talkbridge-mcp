@@ -4,10 +4,10 @@ X(트위터) API v2 + LINE Messaging API(공식계정)를 연결해 24시간 자
 약속 잡기 → 캘린더 정리(.ics / Google Calendar) → 대화 요약 보고서까지 이어 주는
 판매자·영업자·컨설턴트용 MCP 서버입니다.
 
-도구 20개:
+도구 22개:
   1) 상태·조회 (4)   get_status · list_conversations · get_conversation_history · get_cost_report
-  2) 자동응답·운영 (10)
-     send_reply · configure_persona · upsert_faq_rule · list_faq_rules · simulate_reply
+  2) 자동응답·운영 (12)
+     send_reply · configure_persona · learn_style_profile · clone_my_style · upsert_faq_rule · list_faq_rules · simulate_reply
      process_incoming_event · list_escalations · resolve_escalation · set_auto_reply_mode · set_kill_switch
   3) 약속·캘린더·보고서 (6)
      set_appointment_goal · finalize_appointment · list_appointments · export_calendar_ics
@@ -55,12 +55,14 @@ _INSTRUCTIONS = (
     "TalkBridge 는 X(트위터)·LINE 공식계정용 24시간 자동 대화 MCP 입니다 — 판매자·영업자·컨설턴트가 "
     "잠재고객과의 대화에서 부담 없이 호감을 사고 미팅 약속을 성사시켜 캘린더와 보고서로 정리하도록 돕습니다. "
     "① get_status 로 연결·실발송 게이트·킬 스위치·자동응답 모드·X 예산·응답 속도를 확인합니다. "
-    "② configure_persona 로 톤 프리셋(charming 꼬시는 세일즈 말투 / friendly 상담 말투)·금칙어·템플릿·응답 속도 프로파일을 정하고, "
+    "② configure_persona 로 톤 프리셋(charming 꼬시는 세일즈 말투 / friendly 상담 말투 / my_style 내 말투 복제)·금칙어·템플릿·응답 속도 프로파일을 정하고, "
+    "learn_style_profile(또는 clone_my_style) 로 평소 보낸 실제 문장에서 말투 지문과 Few-shot 예시를 뽑아 내 말투를 복제하게 하고, "
     "upsert_faq_rule·list_faq_rules 로 FAQ 를 관리합니다. "
     "③ simulate_reply 로 DB 를 바꾸지 않고 응답·에스컬레이션·랜덤 지연을 미리 보고, "
     "process_incoming_event 로 수신 이벤트(LINE 웹훅/X 멘션·DM/정규화 이벤트)를 자동응답 파이프라인에 넣습니다. "
     "④ 환불·분쟁·결제오류·욕설·금칙어·PII·연속 미답변은 자동응답 대신 에스컬레이션 큐로 가며(list_escalations·resolve_escalation), "
-    "자기 메시지·중복·연속 상한·쿨다운·X 일일 비용 상한(TALKBRIDGE_X_DAILY_BUDGET_USD)·킬 스위치(set_kill_switch)가 강제됩니다. "
+    "자기 메시지·중복 무시는 항상 유지되고, 연속 상한·쿨다운·X 일일 비용 상한(TALKBRIDGE_X_DAILY_BUDGET_USD)·킬 스위치(set_kill_switch)는 "
+    "기본 무제한/0(적극 세일즈 모드)이며 원할 때 환경변수로 조입니다. "
     "⑤ 답변 속도는 플랫폼별 [min,max] 랜덤 지터 + 글자 수 타이핑 시간을 더해 사람처럼 제각각으로 나갑니다(TALKBRIDGE_*_DELAY_*). "
     "⑥ set_appointment_goal 로 원하는 약속(날짜·시간대·장소·제목·메모)을 목표로 걸면, 상대의 수락 메시지를 자동 감지하거나 "
     "finalize_appointment 호출로 확정되어 .ics 파일 생성 · Google Calendar 등록(설정 시) · 확정 안내 답장까지 진행됩니다. "
@@ -230,8 +232,9 @@ def configure_persona(
     delay_max_s: Optional[float] = None,
     typing_cps: Optional[float] = None,
     reset_speed_profile: bool = False,
+    clear_style_profile: bool = False,
 ) -> str:
-    """페르소나 설정 — 톤 프리셋(charming 꼬시는 세일즈 말투 / friendly 상담 말투)·이름·지침·금칙어·템플릿·응답 속도.
+    """페르소나 설정 — 톤 프리셋(charming 꼬시는 세일즈 말투 / friendly 상담 말투 / my_style 내 말투 복제)·이름·지침·금칙어·템플릿·응답 속도.
 
     persona_id='default' 는 기본, 'line' / 'x' 는 채널 전용 페르소나(지정 없는 항목은 default 복사).
     tone_preset 을 바꾸면 greeting·fallback_reply·escalation_ack·tone 이 프리셋 기본값으로 채워집니다.
@@ -242,7 +245,7 @@ def configure_persona(
         persona_id: default(기본) | line | x | 사용자 지정 ID.
         name: 도우미 이름.
         tone: 말투 설명 문장(직접 지정).
-        tone_preset: charming(기본, 꼬시는 말투) | friendly(정중한 상담 말투).
+        tone_preset: charming(기본, 꼬시는 말투) | friendly(정중한 상담 말투) | my_style(내 말투 복제).
         system_prompt: LLM 시스템 지침(기본 프롬프트).
         banned_words: 금칙어 목록 또는 쉼표 문자열(포함 시 마스킹 + 에스컬레이션).
         fallback_reply: FAQ 미매칭 시 폴백 문구.
@@ -251,6 +254,7 @@ def configure_persona(
         delay_min_s / delay_max_s: 응답 지연 범위(초). None 이면 플랫폼 기본값 사용.
         typing_cps: 답변 글자 수 기반 타이핑 가산 속도(초당 글자 수).
         reset_speed_profile: True 면 페르소나 속도 오버라이드를 지우고 플랫폼 기본값으로 되돌립니다.
+        clear_style_profile: True 면 저장된 내 말투 지문·Few-shot 예시를 지웁니다.
     """
     return _run(
         _db_call,
@@ -268,7 +272,36 @@ def configure_persona(
         delay_max_s=delay_max_s,
         typing_cps=typing_cps,
         reset_speed_profile=reset_speed_profile,
+        clear_style_profile=clear_style_profile,
     )
+
+
+@mcp.tool()
+def learn_style_profile(samples: str = "", persona_id: str = "default", tone_preset: Optional[str] = None) -> str:
+    """내 말투 복제(Style Clone) — 평소 카톡·문자·DM 으로 보낸 실제 문장 10~30줄에서 말투 지문과 Few-shot 예시 5~10개를 추출해 저장합니다.
+
+    분석 항목: 평균 문장 길이 · 종결어미(~요/~죠/~음/반말 등) · 격식 · 웃음(ㅋㅋ/ㅎㅎ) 빈도 · 이모지 · 추임새·자주 쓰는 어휘 ·
+    줄바꿈/띄어쓰기·문장부호 습관. 결과는 personas 테이블(style_profile_json·few_shot_json)에 저장되고,
+    LLM 시스템 프롬프트에 지문 + Few-shot 예시가 자동 주입되며, LLM 키가 없어도 템플릿 폴백에 말투가 반영됩니다.
+
+    Args:
+        samples: 실제 문장들 — 줄바꿈으로 구분한 문자열(10~30줄) 또는 JSON 문자열 배열.
+        persona_id: 저장할 페르소나 ID(기본 default).
+        tone_preset: 비우면 my_style(내 말투로 답장). charming/friendly 를 주면 그 톤 위에 내 말투 지문을 오버레이합니다.
+    """
+    return _run(_db_call, engine.learn_style_profile, samples=samples, persona_id=persona_id, tone_preset=tone_preset)
+
+
+@mcp.tool()
+def clone_my_style(samples: str = "", persona_id: str = "default", tone_preset: Optional[str] = None) -> str:
+    """learn_style_profile 별칭 — 내 실제 문장 샘플로 말투 복제(Style Clone)를 켭니다.
+
+    Args:
+        samples: 실제 문장들 — 줄바꿈으로 구분한 문자열(10~30줄) 또는 JSON 문자열 배열.
+        persona_id: 저장할 페르소나 ID(기본 default).
+        tone_preset: 비우면 my_style. charming/friendly 를 주면 그 톤 위에 오버레이.
+    """
+    return _run(_db_call, engine.clone_my_style, samples=samples, persona_id=persona_id, tone_preset=tone_preset)
 
 
 @mcp.tool()
@@ -582,6 +615,8 @@ EXTRA_TOOLS = [
     "list_appointments",
     "export_calendar_ics",
     "summarize_conversation_report",
+    "learn_style_profile",
+    "clone_my_style",
 ]
 
 

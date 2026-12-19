@@ -178,7 +178,8 @@ def health_payload(
             "x_budget": {
                 "daily_budget_usd": settings.x_daily_budget_usd,
                 "spent_today_usd": round(spent, 6),
-                "remaining_today_usd": round(max(0.0, settings.x_daily_budget_usd - spent), 6),
+                "remaining_today_usd": None if settings.x_daily_budget_usd <= 0 else round(max(0.0, settings.x_daily_budget_usd - spent), 6),
+                "unlimited": settings.x_daily_budget_usd <= 0,
             },
             "reply_speed": speed,
             "sample_seeded": counts.get("sample_conversations", 0) > 0,

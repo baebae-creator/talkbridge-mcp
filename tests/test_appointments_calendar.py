@@ -286,13 +286,24 @@ def test_appointment_decline_then_manual_finalize_with_overrides(monkeypatch, ht
         appt_id = goal["appointment"]["appointment_id"]
         cid = "line:Uappt_007"
 
-        # 거절/불편 → 매너 있게 물러나는 답장, 확정하지 않고 목표 유지, 에스컬레이션 없음
+        # 첫 거절/망설임 → 적극 세일즈(charming): 대안 날짜·장소를 제시하며 다시 클로징, 확정하지 않고 목표 유지
         dec = engine.process_incoming_event(conn, settings, line_event("evt-dec-1", "Uappt_007", "그날은 어려워요. 다른 시간으로 해주세요", reply_token="rt-dec"))
-        assert dec["action"] == "appointment_declined" and dec["reason"] == "appointment_goal_declined"
+        assert dec["action"] == "appointment_declined_followup" and dec["reason"] == "appointment_goal_declined_alternative_offered"
         assert dec["acceptance"]["negative"] is True and dec["acceptance"]["accepted"] is False
-        assert dec["reply"]["text"] == persona_mod.decline_reply_text(persona_mod.DEFAULT_PERSONA)
-        assert "눈치 보지 않으셔도" in dec["reply"]["text"]  # charming 프리셋의 물러서기 문구
+        assert dec["acceptance"]["soft_decline"] is True and dec["acceptance"]["opt_out"] is False
+        followup_text = dec["reply"]["text"]
+        assert "12월 25일 (금)" in followup_text and "12월 27일 (일)" in followup_text  # 12/24 기준 대안 날짜
+        assert "스타벅스 말고 다른 곳도 괜찮아요" in followup_text and "어떤 날이 좋으세요" in followup_text
         assert dec["reply"]["channel"] == "line_reply"
+        assert db.get_appointment(conn, appt_id)["status"] == "proposed"
+        assert db.get_appointment(conn, appt_id)["meta"]["decline_followups"] == 1
+
+        # 두 번째 거절 → 매너 있게 물러나는 답장, 확정하지 않고 목표 유지, 에스컬레이션 없음
+        dec2 = engine.process_incoming_event(conn, settings, line_event("evt-dec-2", "Uappt_007", "그래도 그날은 어려워요", reply_token="rt-dec-2"))
+        assert dec2["action"] == "appointment_declined" and dec2["reason"] == "appointment_goal_declined"
+        assert dec2["reply"]["text"] == persona_mod.decline_reply_text(persona_mod.DEFAULT_PERSONA)
+        assert "조르지 않을게요" in dec2["reply"]["text"]
+        assert dec2["reply"]["channel"] == "line_reply"
         assert db.get_appointment(conn, appt_id)["status"] == "proposed"
         assert engine.list_escalations(conn, settings, status="open", platform="line")["escalations"]
 

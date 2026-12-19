@@ -13,16 +13,18 @@
     TALKBRIDGE_OPENAI_API_KEY / TALKBRIDGE_OPENAI_MODEL / TALKBRIDGE_OPENAI_BASE_URL
     TALKBRIDGE_GEMINI_API_KEY / TALKBRIDGE_GEMINI_MODEL / TALKBRIDGE_GEMINI_BASE_URL
     TALKBRIDGE_LLM_PROVIDER=auto|openai|gemini|off · TALKBRIDGE_LLM_TIMEOUT
-  [4] 안전 게이트 (핵심)
+  [4] 안전 게이트 (핵심) — 기본은 적극 세일즈 모드(제한 풀림, 원할 때만 조임)
     TALKBRIDGE_ENABLE_LIVE=0                 실발송 게이트(옵트인). 0 이면 모든 발송은 드라이런
     TALKBRIDGE_AUTO_REPLY=1                  기본 24h 자동응답 모드
     TALKBRIDGE_KILL_SWITCH=0                 킬 스위치(환경변수) — 1 이면 모든 발송·자동응답 중단
     TALKBRIDGE_STOP_FILE                    STOP 파일 경로(기본 DB 폴더/STOP)
     TALKBRIDGE_OFFLINE=0                    오프라인(외부 API 호출 금지)
-    TALKBRIDGE_X_DAILY_BUDGET_USD=2.00       X API 일일 비용 상한(USD)
-    TALKBRIDGE_MAX_CONSECUTIVE_AUTO_REPLIES=3   스레드당 연속 자동응답 상한
-    TALKBRIDGE_MAX_AUTO_REPLIES_PER_USER_PER_DAY=20  유저당 일일 자동응답 상한
-    TALKBRIDGE_COOLDOWN_SEC=20               같은 사용자 연속 자동응답 쿨다운(초)
+    TALKBRIDGE_X_DAILY_BUDGET_USD=50.00      X API 일일 비용 상한(USD) — 0 이면 무제한
+    TALKBRIDGE_MAX_CONSECUTIVE_AUTO_REPLIES=0   스레드당 연속 자동응답 상한 — 0 이면 무제한(기본)
+                                             별칭: TALKBRIDGE_MAX_CONSECUTIVE_BOT_REPLIES
+    TALKBRIDGE_MAX_AUTO_REPLIES_PER_USER_PER_DAY=0  유저당 일일 자동응답 상한 — 0 이면 무제한(기본)
+    TALKBRIDGE_COOLDOWN_SEC=0                같은 사용자 연속 자동응답 쿨다운(초) — 0 이면 없음(기본)
+                                             별칭: TALKBRIDGE_COOLDOWN_S
     TALKBRIDGE_UNANSWERED_ESCALATE_AFTER=3   연속 미답변 메시지 에스컬레이션 임계값
     TALKBRIDGE_ESCALATION_ACK_ENABLED=1 · TALKBRIDGE_ESCALATE_ON_NO_FAQ=1
   [5] 자연스러운 랜덤 응답 지연 (지터 + 타이핑 시간)
@@ -72,10 +74,13 @@ DEFAULT_LINE_DELAY_MAX_S = 8.0
 DEFAULT_TYPING_CPS = 12.0
 DEFAULT_LINE_REPLY_TOKEN_SAFE_MAX_S = 20.0
 
-DEFAULT_X_DAILY_BUDGET_USD = 2.0
-DEFAULT_MAX_CONSECUTIVE_AUTO_REPLIES = 3
-DEFAULT_MAX_AUTO_REPLIES_PER_USER_PER_DAY = 20
-DEFAULT_COOLDOWN_SEC = 20
+# 적극 세일즈 모드 기본값 — 루프 가드·쿨다운·예산은 기본 무제한/넉넉히 두고, 원할 때만 환경변수로 조인다.
+DEFAULT_X_DAILY_BUDGET_USD = 50.0
+DEFAULT_MAX_CONSECUTIVE_AUTO_REPLIES = 0  # 0 = 무제한
+DEFAULT_MAX_AUTO_REPLIES_PER_USER_PER_DAY = 0  # 0 = 무제한
+DEFAULT_COOLDOWN_SEC = 0  # 0 = 쿨다운 없음
+# 적극 세일즈 모드 — 약속 목표에 대해 첫 망설임·거절이 왔을 때 대안을 제시하며 다시 클로징하는 횟수
+MAX_DECLINE_FOLLOWUPS = 1
 DEFAULT_UNANSWERED_ESCALATE_AFTER = 3
 DEFAULT_HTTP_TIMEOUT = 15
 DEFAULT_LLM_TIMEOUT = 20
@@ -170,6 +175,24 @@ def _raw_any(env: dict[str, str], suffix: str) -> str:
         return value
     alt = env.get(suffix)
     return str(alt).strip() if alt is not None else ""
+
+
+def _raw_first(env: dict[str, str], suffixes: list[str]) -> str:
+    """여러 환경변수 이름을 순서대로 시도해 첫 번째 비어 있지 않은 TALKBRIDGE_<suffix> 값."""
+    for suffix in suffixes:
+        value = _raw(env, suffix)
+        if value:
+            return value
+    return ""
+
+
+def _int_raw(raw: str, default: int) -> int:
+    if not raw:
+        return default
+    try:
+        return int(float(raw))
+    except ValueError:
+        return default
 
 
 def _flag(env: dict[str, str], suffix: str, default: bool = False) -> bool:
@@ -566,9 +589,15 @@ def get_settings(env: dict[str, str] | None = None) -> Settings:
         offline=_flag(env, "OFFLINE", False),
         stop_file=stop_file,
         x_daily_budget_usd=max(0.0, _float(env, "X_DAILY_BUDGET_USD", DEFAULT_X_DAILY_BUDGET_USD)),
-        max_consecutive_auto_replies=max(0, _int(env, "MAX_CONSECUTIVE_AUTO_REPLIES", DEFAULT_MAX_CONSECUTIVE_AUTO_REPLIES)),
+        max_consecutive_auto_replies=max(
+            0,
+            _int_raw(
+                _raw_first(env, ["MAX_CONSECUTIVE_AUTO_REPLIES", "MAX_CONSECUTIVE_BOT_REPLIES"]),
+                DEFAULT_MAX_CONSECUTIVE_AUTO_REPLIES,
+            ),
+        ),
         max_auto_replies_per_user_per_day=max(0, _int(env, "MAX_AUTO_REPLIES_PER_USER_PER_DAY", DEFAULT_MAX_AUTO_REPLIES_PER_USER_PER_DAY)),
-        cooldown_sec=max(0, _int(env, "COOLDOWN_SEC", DEFAULT_COOLDOWN_SEC)),
+        cooldown_sec=max(0, _int_raw(_raw_first(env, ["COOLDOWN_SEC", "COOLDOWN_S"]), DEFAULT_COOLDOWN_SEC)),
         unanswered_escalate_after=max(0, _int(env, "UNANSWERED_ESCALATE_AFTER", DEFAULT_UNANSWERED_ESCALATE_AFTER)),
         escalation_ack_enabled=_flag(env, "ESCALATION_ACK_ENABLED", True),
         escalate_on_no_faq=_flag(env, "ESCALATE_ON_NO_FAQ", True),

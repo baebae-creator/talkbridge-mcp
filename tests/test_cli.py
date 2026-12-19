@@ -38,9 +38,9 @@ def test_cli_check_and_list_tools(tmp_path):
     data = json.loads(res.stdout)
     assert data["ok"] is True
     assert data["server"] == "talkbridge-mcp" and data["version"] == "0.1.0"
-    assert data["tool_count"] == 20 and data["required_count"] == 14 and data["extra_count"] == 6
+    assert data["tool_count"] == 22 and data["required_count"] == 14 and data["extra_count"] == 8
     assert data["missing_required_tools"] == []
-    assert set(data["extra_tools"]) == {"get_talkbridge_status", "set_appointment_goal", "finalize_appointment", "list_appointments", "export_calendar_ics", "summarize_conversation_report"}
+    assert set(data["extra_tools"]) == {"get_talkbridge_status", "set_appointment_goal", "finalize_appointment", "list_appointments", "export_calendar_ics", "summarize_conversation_report", "learn_style_profile", "clone_my_style"}
     assert data["sample"]["ok"] is True and all(data["sample"]["checks"].values())
     assert data["sample"]["sample_line_events"] == 6 and data["sample"]["sample_x_events"] == 4
     assert data["sample"]["sample_conversations"] == 3 and data["sample"]["sample_messages"] == 6
@@ -53,19 +53,21 @@ def test_cli_check_and_list_tools(tmp_path):
     assert data["reply_speed"]["line"]["min_s"] == 1.5 and data["reply_speed"]["x"]["max_s"] == 25.0
     assert data["auto_reply_mode"] == "auto"
     assert data["live_gate"]["enable_live"] is False and data["live_gate"]["line_live"] is False
-    assert data["x_budget"]["daily_budget_usd"] == 2.0 and data["x_budget"]["spent_today_usd"] == 0.0
+    assert data["x_budget"]["daily_budget_usd"] == 50.0 and data["x_budget"]["spent_today_usd"] == 0.0
+    assert data["settings"]["guard"]["max_consecutive_auto_replies"] == 0 and data["settings"]["guard"]["cooldown_sec"] == 0
     assert "super-secret-token-xyz" not in res.stdout  # 토큰 비노출
     assert "auth_token" not in res.stdout
 
     res2 = subprocess.run([sys.executable, "-m", "talkbridge_mcp.server", "--list-tools"], cwd=str(tmp_path), env=env, capture_output=True, text=True, timeout=60)
     assert res2.returncode == 0
     tools = json.loads(res2.stdout)["tools"]
-    assert len(tools) == 20
+    assert len(tools) == 22
     for t in (
         "get_status", "list_conversations", "get_conversation_history", "send_reply", "configure_persona", "upsert_faq_rule",
         "list_faq_rules", "simulate_reply", "process_incoming_event", "list_escalations", "resolve_escalation",
         "set_auto_reply_mode", "set_kill_switch", "get_cost_report", "get_talkbridge_status", "set_appointment_goal",
         "finalize_appointment", "list_appointments", "export_calendar_ics", "summarize_conversation_report",
+        "learn_style_profile", "clone_my_style",
     ):
         assert t in tools
 
@@ -112,14 +114,16 @@ def test_mcp_stdio_protocol_end_to_end(tmp_path):
         send({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         tools_resp = recv()
         tools = tools_resp["result"]["tools"]
-        assert len(tools) == 20
+        assert len(tools) == 22
         names = {t["name"] for t in tools}
-        assert {"simulate_reply", "process_incoming_event", "set_appointment_goal", "finalize_appointment", "summarize_conversation_report"} <= names
+        assert {"simulate_reply", "process_incoming_event", "set_appointment_goal", "finalize_appointment", "summarize_conversation_report", "learn_style_profile", "clone_my_style"} <= names
 
         def schema(tool_name: str) -> dict:
             return next(t for t in tools if t["name"] == tool_name)["inputSchema"]["properties"]
 
-        assert {"tone_preset", "delay_min_s", "delay_max_s", "typing_cps", "banned_words"} <= set(schema("configure_persona"))
+        assert {"tone_preset", "delay_min_s", "delay_max_s", "typing_cps", "banned_words", "clear_style_profile"} <= set(schema("configure_persona"))
+        assert {"samples", "persona_id", "tone_preset"} <= set(schema("learn_style_profile"))
+        assert {"samples", "persona_id", "tone_preset"} <= set(schema("clone_my_style"))
         assert {"event_json", "delay_override"} <= set(schema("process_incoming_event"))
         assert {"platform", "text", "conversation_id", "delay_override"} <= set(schema("simulate_reply"))
         assert {"conversation_id", "platform", "user_id", "title", "date", "time_start", "location"} <= set(schema("set_appointment_goal"))
@@ -247,10 +251,24 @@ def test_mcp_stdio_protocol_end_to_end(tmp_path):
         assert "매장 방문 상담" in rep["markdown"] and "스타벅스 창원역점" in rep["markdown"] and "## 2. 확정된 약속" in rep["markdown"]
 
         cost = call("get_cost_report", {"days": 7})
-        assert cost["ok"] is True and cost["total_usd"] == 0.0 and cost["x_budget"]["daily_budget_usd"] == 2.0
+        assert cost["ok"] is True and cost["total_usd"] == 0.0 and cost["x_budget"]["daily_budget_usd"] == 50.0
 
         diag = call("get_talkbridge_status")
         assert diag["ok"] is True and diag["counts"]["appointments"] == 1 and diag["counts"]["confirmed_appointments"] == 1
+
+        # 내 말투 복제(Style Clone) — 실제 샘플 → 말투 지문·Few-shot 추출 → simulate_reply 반영
+        style_samples = "안녕하세요! 오늘 날씨 진짜 좋네요ㅋㅋ\n저는 커피 좋아해요 ㅋㅋ\n이번 주말에 시간 돼요?\nㅎㅎ 그럼 이따 연락 주세요~~\n진짜 궁금한 거 있으면 편하게 물어보세요 ㅋㅋ"
+        style = call("learn_style_profile", {"samples": style_samples})
+        assert style["ok"] is True and style["tone_preset"] == "my_style"
+        assert style["style_profile"]["laugh"]["dominant"] == "ㅋㅋ" and style["style_profile"]["formality"] == "존댓말"
+        assert 5 <= len(style["few_shot_examples"]) <= 10
+        sim_style = call("simulate_reply", {"platform": "line", "text": "운영시간이 언제인가요?"})
+        assert sim_style["tone_preset"] == "my_style" and sim_style["has_style_profile"] is True and sim_style["style_clone"] is True
+        assert "ㅋㅋ" in sim_style["reply_text"] and "운영시간은 평일 09:00~18:00" in sim_style["reply_text"]
+        clone = call("clone_my_style", {"samples": style_samples, "tone_preset": "charming"})
+        assert clone["ok"] is True and clone["tone_preset"] == "charming" and clone["overlay"] is True
+        sim_overlay = call("simulate_reply", {"platform": "line", "text": "운영시간이 언제인가요?"})
+        assert sim_overlay["tone_preset"] == "charming" and "ㅋㅋ" in sim_overlay["reply_text"]
 
         # 알 수 없는 도구 → JSON-RPC 오류 또는 isError (프로세스는 살아 있어야 함)
         send({"jsonrpc": "2.0", "id": 999, "method": "tools/call", "params": {"name": "no_such_tool", "arguments": {}}})
@@ -291,7 +309,7 @@ def test_worker_cli_once_sample_and_duplicates(tmp_path):
     assert len(steps["process"]["delays"]) == 4
     for d in steps["process"]["delays"]:
         assert 5.0 <= d["scheduled_delay_s"] <= 25.0  # X 랜덤 지연 [5, 25]
-    assert steps["cost"]["today_usd"] == 0.0 and steps["cost"]["x_budget"]["daily_budget_usd"] == 2.0
+    assert steps["cost"]["today_usd"] == 0.0 and steps["cost"]["x_budget"]["daily_budget_usd"] == 50.0
     assert steps["escalations"]["open"] == 3  # 샘플 1 + 신규 refund·no_faq_match 2
     assert data["summary"]["processed"] == 4 and data["summary"]["escalations"] == 2
     assert data["kill_switch"]["active"] is False

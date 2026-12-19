@@ -73,6 +73,8 @@ CREATE TABLE IF NOT EXISTS personas (
     fallback_reply TEXT NOT NULL DEFAULT '',
     greeting TEXT NOT NULL DEFAULT '',
     escalation_ack TEXT NOT NULL DEFAULT '',
+    style_profile_json TEXT NOT NULL DEFAULT '{}',
+    few_shot_json TEXT NOT NULL DEFAULT '[]',
     delay_min_s REAL,
     delay_max_s REAL,
     typing_cps REAL,
@@ -184,8 +186,24 @@ def connect(db_path: str | Path) -> sqlite3.Connection:
     return conn
 
 
+def _ensure_column(conn: sqlite3.Connection, table: str, column: str, ddl: str) -> None:
+    """기존 DB 에 없는 컬럼을 ALTER TABLE 로 추가한다(경량 마이그레이션)."""
+    try:
+        cols = {row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}  # noqa: S608 - 고정 테이블명
+    except sqlite3.Error:
+        return
+    if column not in cols:
+        try:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")  # noqa: S608
+        except sqlite3.Error:
+            pass
+
+
 def init_db(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
+    # 기존 DB 마이그레이션 — 내 말투 복제(Style Clone) 지문·예시 컬럼
+    _ensure_column(conn, "personas", "style_profile_json", "TEXT NOT NULL DEFAULT '{}'")
+    _ensure_column(conn, "personas", "few_shot_json", "TEXT NOT NULL DEFAULT '[]'")
     conn.commit()
 
 
@@ -680,6 +698,10 @@ def persona_out(row: dict[str, Any]) -> dict[str, Any]:
         out["banned_words"] = []
     out["enabled"] = bool(out.get("enabled", 1))
     out["tone_preset"] = out.get("tone_preset") or "charming"
+    style_profile = _loads(out.pop("style_profile_json", "{}"), {})
+    out["style_profile"] = style_profile if isinstance(style_profile, dict) else {}
+    few_shot = _loads(out.pop("few_shot_json", "[]"), [])
+    out["few_shot_examples"] = few_shot if isinstance(few_shot, list) else []
     return out
 
 
@@ -696,15 +718,22 @@ def upsert_persona(conn: sqlite3.Connection, persona: dict[str, Any]) -> dict[st
     now = now_iso()
     existing = conn.execute("SELECT created_at FROM personas WHERE persona_id = ?", (persona["persona_id"],)).fetchone()
     created = existing["created_at"] if existing else now
+    style_profile = persona.get("style_profile") or {}
+    if not isinstance(style_profile, dict):
+        style_profile = {}
+    few_shot = persona.get("few_shot_examples")
+    if not isinstance(few_shot, list):
+        few_shot = style_profile.get("few_shot_examples") or []
     conn.execute(
         """INSERT INTO personas(persona_id, name, tone_preset, tone, system_prompt, banned_words_json, fallback_reply, greeting,
-             escalation_ack, delay_min_s, delay_max_s, typing_cps, enabled, created_at, updated_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+             escalation_ack, style_profile_json, few_shot_json, delay_min_s, delay_max_s, typing_cps, enabled, created_at, updated_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
            ON CONFLICT(persona_id) DO UPDATE SET
              name = excluded.name, tone_preset = excluded.tone_preset, tone = excluded.tone,
              system_prompt = excluded.system_prompt,
              banned_words_json = excluded.banned_words_json, fallback_reply = excluded.fallback_reply,
              greeting = excluded.greeting, escalation_ack = excluded.escalation_ack,
+             style_profile_json = excluded.style_profile_json, few_shot_json = excluded.few_shot_json,
              delay_min_s = excluded.delay_min_s, delay_max_s = excluded.delay_max_s, typing_cps = excluded.typing_cps,
              enabled = excluded.enabled, updated_at = excluded.updated_at""",
         (
@@ -717,6 +746,8 @@ def upsert_persona(conn: sqlite3.Connection, persona: dict[str, Any]) -> dict[st
             persona.get("fallback_reply", ""),
             persona.get("greeting", ""),
             persona.get("escalation_ack", ""),
+            _dumps(style_profile),
+            _dumps(few_shot),
             persona.get("delay_min_s"),
             persona.get("delay_max_s"),
             persona.get("typing_cps"),

@@ -32,18 +32,24 @@ def test_tone_presets_contain_charming_sales_and_safety():
     friendly = persona_mod.TONE_PRESETS["friendly"]
     assert "꼬시는" in charming["label"] or "charming" in charming["label"]
     assert "판매자" in charming["summary"] and "클로징" in charming["summary"]
-    assert "거절" in charming["summary"] and "불편" in charming["summary"]
+    assert "거절" in charming["summary"] and "대안" in charming["summary"] and "수신거부" in charming["summary"]
     assert len(charming["faq_prefix_options"]) >= 2 and len(charming["faq_suffix_options"]) >= 2
     assert "일정" in charming["system_prompt_suffix"] and "거절" in charming["system_prompt_suffix"]
-    assert "스팸" in charming["safety_note"]
-    assert "decline_reply" in charming and "appointment_confirmation" in charming
+    assert "대안" in charming["system_prompt_suffix"] and "수신거부" in charming["system_prompt_suffix"]
+    assert "수신거부" in charming["safety_note"] and "욕설" in charming["safety_note"]
+    assert "decline_reply" in charming and "appointment_confirmation" in charming and "decline_followup" in charming
     assert "상담" in friendly["summary"]
     assert friendly["faq_prefix_options"] == []
+    # 적극 세일즈 기본(무제한) 기본값
+    assert config.DEFAULT_MAX_CONSECUTIVE_AUTO_REPLIES == 0 and config.DEFAULT_COOLDOWN_SEC == 0
+    assert config.DEFAULT_MAX_AUTO_REPLIES_PER_USER_PER_DAY == 0 and config.DEFAULT_X_DAILY_BUDGET_USD == 50.0
 
     prompt = persona_mod.build_system_prompt(persona_mod.DEFAULT_PERSONA)
-    assert "charming" in prompt and "세일즈 클로징" in prompt and "[안전선]" in prompt
+    assert "charming" in prompt and "적극 세일즈 클로징" in prompt and "[응대 원칙]" in prompt
+    assert "[안전선]" not in prompt
     prompt_f = persona_mod.build_system_prompt({"tone_preset": "friendly", "system_prompt": "기본", "tone": friendly["tone"]})
     assert "friendly" in prompt_f and "charming" not in prompt_f
+    assert "my_style" in persona_mod.TONE_PRESETS
 
 
 def test_configure_persona_tone_preset_switch_and_fields(settings, session):
@@ -272,3 +278,44 @@ def test_appointment_and_decline_texts_per_preset():
     assert friendly.startswith("카페 미팅 약속이 확정되었습니다!") and "스타벅스 창원역점" in friendly
     assert persona_mod.decline_reply_text(persona_mod.DEFAULT_PERSONA) != persona_mod.decline_reply_text({"tone_preset": "friendly"})
     assert "편하실 때" in persona_mod.decline_reply_text(persona_mod.DEFAULT_PERSONA)
+
+
+def test_decline_followup_text_builds_alternatives_from_goal():
+    appt = {
+        "appointment_id": "apt-2",
+        "title": "카페 미팅",
+        "location": "스타벅스 창원역점",
+        "start_ts": "2026-12-24T15:00:00+09:00",
+        "end_ts": "2026-12-24T16:00:00+09:00",
+    }
+    text = persona_mod.decline_followup_text(persona_mod.DEFAULT_PERSONA, appt)
+    assert "12월 25일 (금)" in text and "12월 27일 (일)" in text
+    assert "스타벅스 창원역점 말고 다른 곳도 괜찮아요" in text
+    assert "어떤 날이 좋으세요" in text and "12월 24일" not in text
+    # 약속 정보가 없으면 일반 표현으로 대안 제시
+    generic = persona_mod.decline_followup_text(persona_mod.DEFAULT_PERSONA, None)
+    assert "다음 주 화요일" in generic and "주말" in generic
+    # friendly 는 대안 제시 없이 물러서기
+    assert persona_mod.decline_followup_text({"tone_preset": "friendly"}, appt) == persona_mod.decline_reply_text({"tone_preset": "friendly"})
+    # my_style 도 대안 제시 템플릿을 가짐
+    my = persona_mod.decline_followup_text({"tone_preset": "my_style"}, appt)
+    assert "12월 25일 (금)" in my, my
+
+
+def test_my_style_preset_with_profile_injects_prompt_block(monkeypatch, http_mock, session):
+    monkeypatch.setenv("TALKBRIDGE_GEMINI_API_KEY", "gem-style-key")
+    settings = config.get_settings()
+    http_mock.add("POST", ":generateContent", 200, {"candidates": [{"content": {"parts": [{"text": "좋은 하루 보내세요 ㅋㅋ"}]}}]})
+    with session() as conn:
+        res = engine.learn_style_profile(conn, settings, "안녕하세요 ㅋㅋ\n오늘 진짜 좋네요 ㅋㅋ\n주말에 시간 돼요?\n그니까요 ㅎㅎ")
+        assert res["ok"] is True and res["tone_preset"] == "my_style"
+        persona = db.get_persona(conn, "default")
+        comp = persona_mod.compose_reply(conn, settings, platform="line", persona=persona, text="주차 되나요?")
+        assert comp["source"] == "llm" and comp["llm_provider"] == "gemini"
+        assert comp["style_clone"] is True and comp["style_applied"] == ["llm_prompt_style_clone"]
+        call = http_mock.calls_to(":generateContent")[0]
+        system = http_mock.json_body(call)["systemInstruction"]["parts"][0]["text"]
+        assert "[말투 지문 — 내 말투 복제(Style Clone)]" in system
+        assert "[실제 대화 예시 — Few-shot]" in system
+        assert "안녕하세요 ㅋㅋ" in system
+        assert "내 말투" in comp["reason"] or "내 말투 지문" in comp["reason"]

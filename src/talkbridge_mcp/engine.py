@@ -17,7 +17,7 @@ from typing import Any, Optional
 from zoneinfo import ZoneInfo
 
 from . import __version__, calendar as calendar_mod
-from . import config, db, delay as delay_mod, guard as guard_mod, persona as persona_mod, report as report_mod
+from . import config, db, delay as delay_mod, guard as guard_mod, persona as persona_mod, report as report_mod, style as style_mod
 from .adapters import base, line as line_adapter, x as x_adapter
 from .util import (
     KST,
@@ -209,15 +209,17 @@ def _x_budget_check(conn: Any, settings: Any, operation: str, units: float = 1) 
     cost = round(unit * float(units), 6)
     spent = db.cost_spent_on_day(conn, "x")
     budget = float(settings.x_daily_budget_usd)
+    unlimited = budget <= 0
     return {
-        "allowed": (spent + cost) <= budget + 1e-9,
+        "allowed": True if unlimited else (spent + cost) <= budget + 1e-9,
         "operation": operation,
         "unit_cost_usd": unit,
         "units": float(units),
         "would_spend_usd": cost,
         "spent_today_usd": round(spent, 6),
         "daily_budget_usd": budget,
-        "remaining_today_usd": round(max(0.0, budget - spent), 6),
+        "unlimited": unlimited,
+        "remaining_today_usd": None if unlimited else round(max(0.0, budget - spent), 6),
         "day": today_str(),
         "is_estimate": True,
     }
@@ -618,6 +620,7 @@ def process_incoming_event(
     # 4) 팔로우/참여 인사
     if event_type in ("follow", "join"):
         greeting = persona.get("greeting") or persona.get("fallback_reply") or persona_mod.DEFAULT_PERSONA["greeting"]
+        greeting = persona_mod.style_outbound(greeting, persona, seed_text="greeting")
         reply_text = guard_mod.sanitize_outbound(greeting, persona, _max_chars(platform))
         d = delay_mod.compute_reply_delay(platform, reply_text, settings, persona=persona, override=delay_override)
         send = _attempt_send(conn, settings, ev=ev, conv=conv, persona=persona, reply_text=reply_text, delay_info=d, source="greeting", in_msg_id=in_msg_id)
@@ -626,7 +629,7 @@ def process_incoming_event(
         out["send"]["out_message_id"] = send.get("out_message_id")
         return out
 
-    # 5) 쿨다운
+    # 5) 쿨다운 (기본 0 = 없음, TALKBRIDGE_COOLDOWN_SEC>0 일 때만)
     cd = guard_mod.check_cooldown(conn, settings, conversation=conv, platform=platform, user_id=str(ev.get("user_id") or ""))
     if cd["blocked"]:
         db.update_message(conn, in_msg_id, status="skipped_cooldown")
@@ -665,11 +668,45 @@ def process_incoming_event(
             out = _merge_send(out, fin.get("_send"))
             return out
         if acc.get("negative"):
-            decline = guard_mod.sanitize_outbound(persona_mod.decline_reply_text(persona), persona, _max_chars(platform))
-            d = delay_mod.compute_reply_delay(platform, decline, settings, persona=persona, override=delay_override)
-            send = _attempt_send(conn, settings, ev=ev, conv=conv, persona=persona, reply_text=decline, delay_info=d, source="appointment_declined", in_msg_id=in_msg_id)
-            out = {**common, "action": "appointment_declined", "reason": "appointment_goal_declined", "acceptance": acc, "guard": guard_view}
-            return _merge_send(out, send)
+            pre_trigger_types = [t["type"] for t in sanitized["triggers"]]
+            charming = str(persona.get("tone_preset") or "").lower() == "charming"
+            followups_done = int((proposed.get("meta") or {}).get("decline_followups") or 0)
+            if pre_trigger_types:
+                # 욕설·환불·분쟁·결제오류·개인정보 등 에스컬레이션 트리거가 함께 있으면 밀당하지 않고
+                # 아래 8) 에스컬레이션 단계로 넘긴다 (강한 욕설에는 대안 제시 없이 매너 있게 물러남).
+                pass
+            elif acc.get("opt_out"):
+                # 명시적 수신거부 — 더 밀지 않고 매너 있게 물러난다.
+                decline = guard_mod.sanitize_outbound(persona_mod.decline_reply_text(persona), persona, _max_chars(platform))
+                d = delay_mod.compute_reply_delay(platform, decline, settings, persona=persona, override=delay_override)
+                send = _attempt_send(conn, settings, ev=ev, conv=conv, persona=persona, reply_text=decline, delay_info=d, source="appointment_declined", in_msg_id=in_msg_id)
+                db.update_appointment(conn, proposed["appointment_id"], meta={"last_decline": "opt_out", "last_decline_at": now_iso()})
+                db.update_conversation(conn, conv_id, meta={"opted_out_at": now_iso()})
+                out = {**common, "action": "appointment_declined", "reason": "appointment_goal_opted_out", "acceptance": acc, "guard": guard_view}
+                return _merge_send(out, send)
+            elif charming and followups_done < config.MAX_DECLINE_FOLLOWUPS:
+                # charming 적극 세일즈 — 첫 망설임/거절에는 바로 끝내지 않고 대안 날짜·장소를 제시하며 밀당·클로징.
+                followup = guard_mod.sanitize_outbound(persona_mod.decline_followup_text(persona, proposed), persona, _max_chars(platform))
+                d = delay_mod.compute_reply_delay(platform, followup, settings, persona=persona, override=delay_override)
+                send = _attempt_send(conn, settings, ev=ev, conv=conv, persona=persona, reply_text=followup, delay_info=d, source="appointment_declined_followup", in_msg_id=in_msg_id)
+                db.update_appointment(conn, proposed["appointment_id"], meta={"decline_followups": followups_done + 1, "last_decline": "soft", "last_decline_at": now_iso()})
+                out = {
+                    **common,
+                    "action": "appointment_declined_followup",
+                    "reason": "appointment_goal_declined_alternative_offered",
+                    "acceptance": acc,
+                    "decline_followup_count": followups_done + 1,
+                    "guard": guard_view,
+                }
+                return _merge_send(out, send)
+            else:
+                # friendly 톤이거나 이미 대안을 한 번 제시한 뒤의 거절 — 매너 있게 물러난다.
+                decline = guard_mod.sanitize_outbound(persona_mod.decline_reply_text(persona), persona, _max_chars(platform))
+                d = delay_mod.compute_reply_delay(platform, decline, settings, persona=persona, override=delay_override)
+                send = _attempt_send(conn, settings, ev=ev, conv=conv, persona=persona, reply_text=decline, delay_info=d, source="appointment_declined", in_msg_id=in_msg_id)
+                db.update_appointment(conn, proposed["appointment_id"], meta={"last_decline": "soft_after_followup" if charming else "soft", "last_decline_at": now_iso()})
+                out = {**common, "action": "appointment_declined", "reason": "appointment_goal_declined", "acceptance": acc, "guard": guard_view}
+                return _merge_send(out, send)
 
     # 7) 연속 미답변
     unanswered = db.count_unanswered_messages(conn, conv_id)
@@ -712,7 +749,8 @@ def process_incoming_event(
             "guard": guard_view,
         }
         if settings.escalation_ack_enabled:
-            ack = guard_mod.sanitize_outbound(persona.get("escalation_ack") or "", persona, _max_chars(platform))
+            ack_text = persona_mod.style_outbound(persona.get("escalation_ack") or "", persona, seed_text=masked_text)
+            ack = guard_mod.sanitize_outbound(ack_text, persona, _max_chars(platform))
             if ack:
                 d = delay_mod.compute_reply_delay(platform, ack, settings, persona=persona, override=delay_override)
                 send = _attempt_send(conn, settings, ev=ev, conv=conv, persona=persona, reply_text=ack, delay_info=d, source="escalation_ack", in_msg_id=in_msg_id, escalation_id=esc["escalation_id"])
@@ -1572,8 +1610,9 @@ def configure_persona(
     delay_max_s: Optional[float] = None,
     typing_cps: Optional[float] = None,
     reset_speed_profile: bool = False,
+    clear_style_profile: bool = False,
 ) -> dict[str, Any]:
-    """페르소나(이름·톤 프리셋·시스템 지침·금칙어·템플릿·응답 속도 프로파일) 설정."""
+    """페르소나(이름·톤 프리셋·시스템 지침·금칙어·템플릿·응답 속도 프로파일·말투 지문) 설정."""
     pid = str(persona_id or "default").strip() or "default"
     existing = db.get_persona(conn, pid)
     created = existing is None
@@ -1625,6 +1664,9 @@ def configure_persona(
         base["delay_min_s"] = None
         base["delay_max_s"] = None
         base["typing_cps"] = None
+    if clear_style_profile:
+        base["style_profile"] = {}
+        base["few_shot_examples"] = []
 
     def _speed_num(key: str, value: Any, lo: float, hi: float) -> None:
         try:
@@ -1678,6 +1720,8 @@ def configure_persona(
             "delay_max_s": saved.get("delay_max_s"),
             "typing_cps": saved.get("typing_cps"),
             "enabled": saved.get("enabled"),
+            "has_style_profile": bool(saved.get("style_profile")),
+            "style_summary": (saved.get("style_profile") or {}).get("summary"),
             "updated_at": saved.get("updated_at"),
         },
         "tone_preset_info": {
@@ -1685,6 +1729,7 @@ def configure_persona(
             "label": preset["label"],
             "summary": preset["summary"],
             "decline_reply": preset.get("decline_reply"),
+            "decline_followup": preset.get("decline_followup"),
             "appointment_confirmation": preset.get("appointment_confirmation"),
             "faq_prefix_options": preset.get("faq_prefix_options") or [],
             "faq_suffix_options": preset.get("faq_suffix_options") or [],
@@ -1695,6 +1740,108 @@ def configure_persona(
         "sample_delay_s": {p: preview[p]["sample_delay_s"] for p in preview},
         "delay_preview": preview,
     }
+
+
+def learn_style_profile(
+    conn: Any,
+    settings: Any,
+    samples: Any = None,
+    *,
+    persona_id: str = "default",
+    tone_preset: Optional[str] = None,
+) -> dict[str, Any]:
+    """내 말투 복제(Style Clone) — 평소 보낸 실제 문장 샘플(10~30줄)에서 말투 지문(style_profile)과
+    Few-shot 예시(5~10개)를 추출해 페르소나(personas 테이블)에 저장한다.
+
+    - tone_preset 을 비우면 'my_style'(내 말투 지문으로 답장)로 설정한다.
+    - tone_preset='charming'|'friendly' 를 주면 그 톤 위에 내 말투 지문을 오버레이한다.
+    - LLM 키가 있으면 시스템 프롬프트에 지문+예시가 주입되고, 템플릿 폴백에도 지문이 반영된다.
+    """
+    raw_samples = samples
+    if isinstance(raw_samples, str):
+        text = raw_samples.strip()
+        if text.startswith("["):
+            try:
+                parsed = json.loads(text)
+                if isinstance(parsed, list):
+                    raw_samples = parsed
+            except (ValueError, TypeError):
+                pass
+    lines = style_mod.split_samples(raw_samples)
+    if len(lines) < style_mod.MIN_SAMPLES:
+        return {
+            "ok": False,
+            "error": "ValidationError",
+            "errors": [f"말투 분석에는 최소 {style_mod.MIN_SAMPLES}줄 이상의 실제 문장 샘플이 필요합니다. 카톡·문자·DM에서 평소 보낸 문장 10~30줄을 줄바꿈으로 보내 주세요."],
+            "sample_count": len(lines),
+        }
+    pid = str(persona_id or "default").strip() or "default"
+    existing = db.get_persona(conn, pid)
+    created = existing is None
+    if existing:
+        base = dict(existing)
+    else:
+        template = db.get_persona(conn, "default") or persona_mod.build_default_persona()
+        base = dict(template)
+        base["persona_id"] = pid
+        base["style_profile"] = {}
+        base["few_shot_examples"] = []
+    base.pop("created_at", None)
+    base.pop("updated_at", None)
+    if tone_preset is not None:
+        tp = str(tone_preset).strip().lower()
+        if tp not in persona_mod.TONE_PRESETS:
+            return {"ok": False, "error": "ValidationError", "errors": [f"tone_preset 은 {list(persona_mod.TONE_PRESETS)} 중 하나여야 합니다 ({tone_preset!r})"]}
+    else:
+        tp = "my_style"
+    preset = persona_mod.TONE_PRESETS[tp]
+    base["tone_preset"] = tp
+    base["tone"] = preset["tone"]
+    base["greeting"] = preset["greeting"]
+    base["fallback_reply"] = preset["fallback_reply"]
+    base["escalation_ack"] = preset["escalation_ack"]
+
+    profile = style_mod.extract_style_profile(lines)
+    few_shot = list(profile.get("few_shot_examples") or [])[: style_mod.MAX_FEW_SHOT]
+    profile["few_shot_examples"] = few_shot
+    base["style_profile"] = profile
+    base["few_shot_examples"] = few_shot
+    saved = db.upsert_persona(conn, base)
+    return {
+        "ok": True,
+        "created": created,
+        "persona_id": pid,
+        "tone_preset": tp,
+        "overlay": tp != "my_style",
+        "sample_count": profile["sample_count"],
+        "sentence_count": profile["sentence_count"],
+        "summary": profile["summary"],
+        "style_profile": style_mod.profile_public_view(profile),
+        "few_shot_examples": few_shot,
+        "persona": {
+            "persona_id": saved["persona_id"],
+            "name": saved.get("name"),
+            "tone_preset": saved.get("tone_preset"),
+            "has_style_profile": bool(saved.get("style_profile")),
+            "style_summary": (saved.get("style_profile") or {}).get("summary"),
+        },
+        "usage": (
+            "이제 이 페르소나가 자동응답에 적용됩니다. LLM 키가 있으면 시스템 프롬프트에 말투 지문 + Few-shot 예시가 자동 주입되고, "
+            "LLM 키가 없어도 템플릿 폴백 답장에 종결어미·ㅋㅋ·이모지·추임새가 반영됩니다. simulate_reply 로 미리 확인해 보세요."
+        ),
+    }
+
+
+def clone_my_style(
+    conn: Any,
+    settings: Any,
+    samples: Any = None,
+    *,
+    persona_id: str = "default",
+    tone_preset: Optional[str] = None,
+) -> dict[str, Any]:
+    """learn_style_profile 별칭 — 내 실제 문장 샘플로 말투 복제(Style Clone)를 켠다."""
+    return learn_style_profile(conn, settings, samples, persona_id=persona_id, tone_preset=tone_preset)
 
 
 def upsert_faq_rule(conn: Any, settings: Any, rule_json: Any) -> dict[str, Any]:
@@ -1751,14 +1898,17 @@ def simulate_reply(
     triggers = sanitized["triggers"]
     escalation_triggers = [t["type"] for t in triggers]
     comp: Optional[dict[str, Any]] = None
+    style_applied: list[str] = []
     if triggers:
         source = "escalation_ack"
-        reply_text = guard_mod.sanitize_outbound(persona.get("escalation_ack") or "", persona, _max_chars(p)) if settings.escalation_ack_enabled else ""
+        ack_base = persona_mod.style_outbound(persona.get("escalation_ack") or "", persona, seed_text=masked_text)
+        reply_text = guard_mod.sanitize_outbound(ack_base, persona, _max_chars(p)) if settings.escalation_ack_enabled else ""
         decision = "escalate"
         reason = "에스컬레이션 트리거: " + ", ".join(t["label"] for t in triggers)
     else:
         comp = persona_mod.compose_reply(conn, settings, platform=p, persona=persona, text=masked_text, conversation_id=str(conversation_id) if conversation_id else None, use_llm=use_llm)
         source = comp["source"]
+        style_applied = list(comp.get("style_applied") or [])
         reply_text = guard_mod.sanitize_outbound(comp["text"], persona, _max_chars(p))
         if comp.get("requires_escalation"):
             escalation_triggers.append(comp.get("escalation_trigger") or "no_faq_match")
@@ -1798,12 +1948,29 @@ def simulate_reply(
                 escalation_triggers.append("daily_limit")
                 reason = f"유저 일일 자동응답 상한 도달 ({daily}/{settings.max_auto_replies_per_user_per_day})"
 
-    acceptance = guard_mod.detect_appointment_acceptance(masked_text) if masked_text else {"accepted": False, "negative": False, "matched": [], "time_hints": [], "has_time_hint": False}
+    acceptance = guard_mod.detect_appointment_acceptance(masked_text) if masked_text else {"accepted": False, "negative": False, "opt_out": False, "soft_decline": False, "matched": [], "opt_out_matched": [], "time_hints": [], "has_time_hint": False}
     proposed = db.get_proposed_appointment(conn, str(conv.get("conversation_id"))) if conv else None
     would_confirm_appointment = bool(proposed and acceptance.get("accepted"))
     if would_confirm_appointment and decision == "auto_reply":
         decision = "appointment_confirmation"
         reason = "약속 목표 수락 감지 → 확정 + 확정 안내 답장"
+    followups_done = int(((proposed or {}).get("meta") or {}).get("decline_followups") or 0)
+    would_decline_followup = bool(
+        proposed
+        and acceptance.get("negative")
+        and acceptance.get("soft_decline")
+        and not acceptance.get("opt_out")
+        and not triggers
+        and str(persona.get("tone_preset") or "").lower() == "charming"
+        and followups_done < config.MAX_DECLINE_FOLLOWUPS
+    )
+    if would_decline_followup:
+        decision = "appointment_decline_followup"
+        reason = "첫 망설임·거절 → 대안 날짜·장소 제시하며 다시 클로징(charming 적극 세일즈)"
+        reply_text = guard_mod.sanitize_outbound(persona_mod.decline_followup_text(persona, proposed), persona, _max_chars(p))
+        source = "appointment_declined_followup"
+        escalation_triggers = []
+        style_applied = []
 
     d = delay_mod.compute_reply_delay(p, reply_text, settings, persona=persona, override=delay_override)
     profile = delay_mod.resolve_reply_speed(p, settings, persona)
@@ -1844,7 +2011,11 @@ def simulate_reply(
         "reply_speed": profile,
         "appointment_acceptance": acceptance,
         "would_confirm_appointment": would_confirm_appointment,
+        "would_decline_followup": would_decline_followup,
         "proposed_appointment_id": (proposed or {}).get("appointment_id"),
+        "style_applied": style_applied,
+        "style_clone": bool(persona.get("style_profile")),
+        "has_style_profile": bool(persona.get("style_profile")),
         "loop_guard": loop_guard,
         "is_sample_llm_free": not settings.llm_provider(),
     }
@@ -1975,9 +2146,10 @@ def get_cost_report(conn: Any, settings: Any, *, days: int = 7, platform: str = 
         "x_budget": {
             "daily_budget_usd": budget,
             "spent_today_usd": round(spent_today, 6),
-            "remaining_today_usd": round(max(0.0, budget - spent_today), 6),
+            "remaining_today_usd": None if budget <= 0 else round(max(0.0, budget - spent_today), 6),
             "utilization_pct": round((spent_today / budget) * 100.0, 1) if budget > 0 else None,
             "cap_hit": spent_today >= budget > 0,
+            "unlimited": budget <= 0,
             "day": today,
             "env_x_daily_budget_usd": budget,
         },
@@ -2038,9 +2210,10 @@ def get_status(conn: Any, settings: Any) -> dict[str, Any]:
         "x_budget": {
             "daily_budget_usd": budget,
             "spent_today_usd": round(spent, 6),
-            "remaining_today_usd": round(max(0.0, budget - spent), 6),
+            "remaining_today_usd": None if budget <= 0 else round(max(0.0, budget - spent), 6),
             "utilization_pct": round((spent / budget) * 100.0, 1) if budget > 0 else None,
             "cap_hit": spent >= budget > 0,
+            "unlimited": budget <= 0,
             "unit_costs_usd": dict(x_adapter.UNIT_COSTS_USD),
         },
         "reply_speed": speed,
@@ -2080,7 +2253,7 @@ def get_talkbridge_status(conn: Any, settings: Any, *, include_recent: bool = Tr
         "reply_speed": reply_speed_report(conn, settings),
         "auto_reply": auto_reply_mode_info(conn, settings),
         "kill_switch_reasons": guard_mod.kill_switch_reasons(conn, settings),
-        "personas": [{"persona_id": p["persona_id"], "name": p.get("name"), "tone_preset": p.get("tone_preset"), "enabled": p.get("enabled")} for p in db.list_personas(conn)],
+        "personas": [{"persona_id": p["persona_id"], "name": p.get("name"), "tone_preset": p.get("tone_preset"), "enabled": p.get("enabled"), "has_style_profile": bool(p.get("style_profile"))} for p in db.list_personas(conn)],
     }
     if include_recent:
         recent = db.list_conversations(conn, limit=5)

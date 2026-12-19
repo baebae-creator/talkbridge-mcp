@@ -103,7 +103,8 @@ def test_health_payload_contents(settings):
     assert data["platforms"]["line"]["configured"] is False and data["platforms"]["x"]["configured"] is False
     assert data["counts"]["conversations"] == 3 and data["counts"]["messages"] == 6
     assert data["auto_reply_mode"] == "auto" and data["kill_switch_active"] is False
-    assert data["x_budget"]["daily_budget_usd"] == 2.0 and data["x_budget"]["spent_today_usd"] == 0.0
+    assert data["x_budget"]["daily_budget_usd"] == 50.0 and data["x_budget"]["spent_today_usd"] == 0.0
+    assert data["x_budget"]["unlimited"] is False and data["x_budget"]["remaining_today_usd"] == 50.0
     assert data["reply_speed"]["line"]["min_s"] == 1.5 and data["reply_speed"]["x"]["max_s"] == 25.0
     assert data["sample_seeded"] is True and data["llm_provider"] is None
     assert data["google_calendar_configured"] is False

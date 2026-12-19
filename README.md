@@ -18,7 +18,7 @@ X(트위터) API v2 + LINE Messaging API(공식계정)를 한 MCP 서버로 묶�
 > - X API 비용 단가는 **추정치**(DM 수신 $0.010, DM 발신 $0.015, 멘션 답글 $0.010, 멘션 조회 $0.005 등)이며 실제 청구액은 X 개발자 콘솔에서 확인해야 합니다. 비용 상한(`TALKBRIDGE_X_DAILY_BUDGET_USD`)은 이 추정 단가로 원장(`cost_ledger`)을 기록해 계산합니다.
 > - Google Calendar API(`POST /calendar/v3/calendars/{calendar_id}/events`)도 모의 HTTP 로만 검증했습니다. 자격증명이 없으면 표준 `.ics` 파일과 구조화된 캘린더 이벤트 JSON 으로 대체합니다.
 > - TalkBridge 는 **LINE · X · Google 의 공식 제품이 아니며** 제휴·인증 관계가 없습니다. 각 상표는 해당 소유자의 것입니다.
-> - `charming` 톤은 세일즈 클로징용 대화체이지만 **스팸·강압·과한 유혹 금지, 거절·불편 시 즉시 철수, 개인정보 요구 금지**를 시스템 지침과 템플릿에 명시합니다. 실제 운영에서는 각 플랫폼의 스팸·자동화 정책과 지역 광고·개인정보 규정을 함께 확인하세요.
+> - **적극 세일즈 모드가 기본값**입니다 — 연속 자동응답 상한·일일 상한·쿨다운은 `0`(무제한/없음), X 일일 비용 상한은 `$50.00`이 기본이고 원할 때만 환경변수로 조입니다. `charming` 톤은 상대가 한 번 망설이거나 거절해도 바로 물러나지 않고 대안 날짜·장소를 제시하며 다시 클로징하되, **명시적 수신거부·강한 욕설에는 즉시 물러나고, 과한 성적 표현·개인정보 요구는 금지**합니다. 봇 자기 메시지 무시·PII 마스킹·STOP/킬 스위치는 항상 유지됩니다. 실제 운영에서는 각 플랫폼의 스팸·자동화 정책과 지역 광고·개인정보 규정을 함께 확인하세요.
 
 ---
 
@@ -28,9 +28,10 @@ X(트위터) API v2 + LINE Messaging API(공식계정)를 한 MCP 서버로 묶�
 X (트위터) API v2  ── 웹훅(/webhooks/x) · 워커 폴링(멘션/DM) ──┐
 LINE Messaging API ── 웹훅(/webhooks/line, X-Line-Signature) ─┤
                                                               ▼
-무한루프 방지(자기 메시지·중복 무시) → PII·금칙어 마스킹 → 킬 스위치 → 자동응답 모드 → 쿨다운
-   → [약속 목표 수락/거절 감지 → 확정] → 연속 미답변 → 에스컬레이션 트리거(환불·분쟁·결제오류·욕설·금칙어·PII)
-   → 루프 가드(연속 상한·일일 상한) → X 일일 비용 상한 → FAQ / LLM / 페르소나 템플릿
+무한루프 방지(자기 메시지·중복 무시) → PII·금칙어 마스킹 → 킬 스위치 → 자동응답 모드 → 쿨다운(기본 0)
+   → [약속 목표 수락/거절 감지 → 확정 / 첫 거절엔 대안 제시(적극 세일즈) → 두 번째·수신거부엔 물러남] → 연속 미답변
+   → 에스컬레이션 트리거(환불·분쟁·결제오류·욕설·금칙어·PII) → 루프 가드(기본 무제한) → X 일일 비용 상한(기본 $50)
+   → FAQ / LLM(말투 지문 + Few-shot) / 페르소나 템플릿
    → 랜덤 지연(지터 + 타이핑 시간) → 실발송 게이트(ENABLE_LIVE·자격증명·예산) → 발송/드라이런 → 기록
                                                               │
      ┌────────────────────┬────────────────────────────┬─────┴──────────────────────┐
@@ -59,17 +60,17 @@ LINE Messaging API ── 웹훅(/webhooks/line, X-Line-Signature) ─┤
 talkbridge-mcp/
   pyproject.toml · .env.example · .gitignore · server.json · Dockerfile · docker-compose.yml · LICENSE · README.md
   src/talkbridge_mcp/
-    server.py · engine.py · persona.py · guard.py · delay.py · calendar.py · report.py
+    server.py · engine.py · persona.py · guard.py · style.py · delay.py · calendar.py · report.py
     config.py · db.py · remote.py · worker.py · util.py
     adapters/line.py · x.py · base.py · __init__.py
     data/sample_data.json       # 샘플 대화 3건 · 메시지 6건 · 에스컬레이션 1건 (is_sample: true)
     data/sample_events.json     # 샘플 LINE 웹훅 6건 · X 멘션/DM 4건 (is_sample: true)
-  tests/                        # pytest 91개
+  tests/                        # pytest 108개
 ```
 
 ---
 
-## 2. MCP 도구 20개
+## 2. MCP 도구 22개
 
 ### 2-1. 상태 · 조회 (4)
 
@@ -80,12 +81,14 @@ talkbridge-mcp/
 | `get_conversation_history` | `conversation_id` 또는 `platform`+`user_id` | 전체 메시지(마스킹 본문·지연·상태) + 에스컬레이션 + 약속 이력 |
 | `get_cost_report` | `days` `platform` `detailed` | 오늘/일별/작업별 X 비용 추정 원장 + 일일 예산 사용률 |
 
-### 2-2. 자동응답 · 운영 (10)
+### 2-2. 자동응답 · 운영 (12)
 
 | 도구 | 입력(핵심) | 출력(핵심) |
 |---|---|---|
 | `send_reply` | `conversation_id` `text` `apply_delay` `delay_override` | 운영자 답장(LINE push / X 마지막 멘션 답글·DM). **`delay_s`·`scheduled_delay_s`·`delay`·`reply_speed` 포함**, 연속 자동응답 카운터 초기화 |
-| `configure_persona` | `persona_id` `tone_preset`(charming/friendly) `name` `tone` `system_prompt` `banned_words` `fallback_reply` `greeting` `escalation_ack` **`delay_min_s` `delay_max_s` `typing_cps`** `reset_speed_profile` | 페르소나 저장 + 프리셋 정보 + `reply_speed`·`sample_delay_s`·`delay_preview`(계산된 지연) |
+| `configure_persona` | `persona_id` `tone_preset`(charming/friendly/my_style) `name` `tone` `system_prompt` `banned_words` `fallback_reply` `greeting` `escalation_ack` **`delay_min_s` `delay_max_s` `typing_cps`** `reset_speed_profile` `clear_style_profile` | 페르소나 저장 + 프리셋 정보 + `reply_speed`·`sample_delay_s`·`delay_preview`(계산된 지연) + `has_style_profile`·`style_summary` |
+| `learn_style_profile` | `samples`(줄바꿈 10~30줄 또는 JSON 배열) `persona_id` `tone_preset?` | **내 말투 복제(Style Clone)** — 말투 지문(`style_profile`: 평균 문장 길이·종결어미·격식·ㅋㅋ/ㅎㅎ·이모지·추임새·문장부호/줄바꿈 습관) + Few-shot 예시 5~10개를 추출해 `personas` 테이블에 저장. `tone_preset` 비우면 `my_style`, 다른 톤을 주면 그 톤 위에 지문 오버레이 |
+| `clone_my_style` | `samples` `persona_id` `tone_preset?` | `learn_style_profile` 별칭 — 내 문장 샘플로 말투 복제를 켠다 |
 | `upsert_faq_rule` | `rule_json` (`faq_id?` `name` `platform` `keywords` `pattern` `reply` `priority` `enabled` `requires_human`) | 검증·저장(키워드 부분일치 / 정규식) |
 | `list_faq_rules` | `platform` `enabled_only` | FAQ 규칙 목록(우선순위 순) |
 | `simulate_reply` | `platform` `text` `conversation_id?` `user_id?` `persona_id?` `use_llm?` `delay_override?` | **DB 무변경** 미리보기: 마스킹·트리거·응답 초안(톤 반영)·**`delay_s`·`delay_profile`·`reply_speed`**·루프 가드 예측 |
@@ -117,16 +120,17 @@ talkbridge-mcp/
 3. **저장(마스킹)** — 수신 메시지는 **원문 PII 없이** 마스킹된 본문만 저장(`messages.meta.pii_masked`).
 4. **킬 스위치** — `TALKBRIDGE_KILL_SWITCH=1` · STOP 파일 · `set_kill_switch` 도구(DB) 중 하나라도 켜지면 `blocked`(수신 저장만).
 5. **자동응답 모드** — `auto`(기본 24h) | `off`. `off` 면 수신 저장만 하고 `skipped`.
-6. **쿨다운** — 같은 사용자/스레드에 `TALKBRIDGE_COOLDOWN_SEC`(기본 20초) 내 재응답 → `skipped_cooldown`.
-7. **약속 목표 수락/거절 감지** — `proposed` 약속이 있으면 상대 메시지에서 수락("좋아요", "그때 뵐게요", "오케이 3시에 봬요"…) / 거절("어려워요", "다른 시간", "안 돼요"…)을 감지.
+6. **쿨다운** — 같은 사용자/스레드에 `TALKBRIDGE_COOLDOWN_SEC`(기본 `0`=없음, 별칭 `TALKBRIDGE_COOLDOWN_S`) 내 재응답 → `skipped_cooldown`. `20`처럼 조이면 동작합니다.
+7. **약속 목표 수락/거절 감지** — `proposed` 약속이 있으면 상대 메시지에서 수락("좋아요", "그때 뵐게요", "오케이 3시에 봬요"…) / 가벼운 거절·망설임("어려워요", "다른 시간", "안 돼요"…) / 명시적 수신거부("연락하지 마세요", "관심 없어요"…)를 감지.
    - 수락 → 즉시 **확정**(`appointment_confirmed`): `.ics` 생성 · Google Calendar 등록(가능 시) · 확정 안내 답장(랜덤 지연).
-   - 거절/불편 → **매너 있게 물러나는 답장**(`appointment_declined`, charming 프리셋의 `decline_reply`) 후 목표 유지(눈치 보지 않게, 재촉 없음).
+   - 첫 거절/망설임 + `charming` → **대안 날짜·장소를 제시하며 다시 클로징**(`appointment_declined_followup`, 프리셋 `decline_followup` — 제안 날짜 기준 +1일/+3일 등 대안과 다른 장소 제안, 목표 `proposed` 유지).
+   - 두 번째 거절·`friendly` 톤·명시적 수신거부 → **매너 있게 물러나는 답장**(`appointment_declined`, `decline_reply`, 수신거부는 `appointment_goal_opted_out`). 강한 욕설·환불·분쟁 등 트리거가 함께면 밀당 없이 9) 에스컬레이션으로.
 8. **연속 미답변** — 마지막 발신 이후 수신이 `TALKBRIDGE_UNANSWERED_ESCALATE_AFTER`(기본 3)건 이상 → `unanswered_streak` 에스컬레이션.
 9. **에스컬레이션 트리거** — 아래 중 하나면 자동응답 대신 **에스컬레이션 큐 적재 + 안내 답장**(`TALKBRIDGE_ESCALATION_ACK_ENABLED`):
    - `refund` 환불/반품/결제취소, `payment_error` 결제오류·이중결제, `dispute` 분쟁·법적 언급
    - `abuse` 욕설, `banned_word` 페르소나 금칙어, `pii` 이메일·전화번호·주민번호·카드번호 포함
-10. **루프 가드** — 스레드(대화)당 연속 자동응답 상한(`TALKBRIDGE_MAX_CONSECUTIVE_AUTO_REPLIES=3`) · 유저당 24시간 일일 상한(`TALKBRIDGE_MAX_AUTO_REPLIES_PER_USER_PER_DAY=20`) → 초과 시 자동응답 없이 `consecutive_limit`/`daily_limit` 에스컬레이션. 운영자 답장(`send_reply`)·에스컬레이션 처리(`resolve_escalation`)가 카운터를 초기화합니다. (`0`=가드 비활성)
-11. **X 일일 비용 상한** — 실발송이 가능한 상태에서 오늘 지출 + 다음 작업 단가가 `TALKBRIDGE_X_DAILY_BUDGET_USD`(기본 `2.00`)를 넘으면 발송 대신 `x_budget_cap` 에스컬레이션.
+10. **루프 가드(기본 무제한)** — 스레드(대화)당 연속 자동응답 상한(`TALKBRIDGE_MAX_CONSECUTIVE_AUTO_REPLIES`, 기본 `0`=무제한, 별칭 `TALKBRIDGE_MAX_CONSECUTIVE_BOT_REPLIES`) · 유저당 24시간 일일 상한(`TALKBRIDGE_MAX_AUTO_REPLIES_PER_USER_PER_DAY`, 기본 `0`=무제한). 원할 때 `3` / `20` 처럼 조이면 초과 시 자동응답 없이 `consecutive_limit`/`daily_limit` 에스컬레이션. 운영자 답장(`send_reply`)·에스컬레이션 처리(`resolve_escalation`)가 카운터를 초기화합니다.
+11. **X 일일 비용 상한** — 실발송이 가능한 상태에서 오늘 지출 + 다음 작업 단가가 `TALKBRIDGE_X_DAILY_BUDGET_USD`(기본 `50.00`, `0`=무제한)를 넘으면 발송 대신 `x_budget_cap` 에스컬레이션.
 12. **응답 구성** — FAQ 키워드/정규식 매칭 → (없으면) LLM(`OPENAI_API_KEY` 또는 `GEMINI_API_KEY`) → (없거나 실패) 페르소나 폴백 템플릿. FAQ 미매칭이면 `TALKBRIDGE_ESCALATE_ON_NO_FAQ=1`(기본)로 사람 확인 에스컬레이션(`no_faq_match`)을 함께 만듭니다. `requires_human` FAQ 규칙은 `faq_requires_human`으로 에스컬레이션.
 13. **랜덤 지연 계산** → **실발송 게이트**(`TALKBRIDGE_ENABLE_LIVE=1` + 킬 스위치 꺼짐 + 자격증명 + X 예산) 통과 시에만 실제 API 호출, 아니면 드라이런으로 기록.
 14. **기록** — 발신 메시지(상태·`delay_s`·`scheduled_delay_s`·지연 상세·게이트 사유·LLM 메타), 대화 카운터, X 비용 원장(`mention_reply`·`dm_send` 등) 갱신.
@@ -145,10 +149,15 @@ talkbridge-mcp/
 
 - **기본 문구**: 가벼운 공감·칭찬·위트 + 장난스러운 질문으로 티키타카 → 타이밍을 봐서 일정·장소 제안.
 - **FAQ 답변 스타일링**: `charming` 이면 FAQ 답변 앞에 가벼운 리액션(`좋은 질문이에요! 😊 `, `오, 그거 궁금하셨군요! ` …), 뒤에 한마디(`혹시 더 궁금한 점 있으시면…`, `원하시면 이어서 상담·방문 일정도 편하게 잡아 드릴게요 😉` …)가 붙습니다(응답 텍스트 해시 기반 결정적 선택).
-- **LLM 시스템 프롬프트**에 `[톤 지침 — charming 꼬시는 말투(세일즈 클로징)]` 과 `[안전선]` 이 자동으로 붙습니다.
-- **약속 확정 · 거절 문구**도 프리셋이 정합니다: 확정 "약속 확정이에요! 🎉 {date} {time}, {location}에서 뵙기로 해요. … 설레는 마음으로 기다릴게요!", 거절 "아, 그 일정은 어려우시군요! 전혀 눈치 보지 않으셔도 돼요 😊 편하실 때 말씀 주시면 제가 맞춰서 다시 잡아 드릴게요."
-- **안전선(필수)**: 스팸·강압·과한 유혹(성적 암시·신체 평가) 금지 · 상대가 거절하거나 불편해하면 즉시 사과하고 한 발 물러남 · 개인정보 요구 금지.
-- `friendly` 프리셋도 있습니다(정중·간결한 일반 상담 말투, 장식 없음).
+- **LLM 시스템 프롬프트**에 `[톤 지침 — charming 꼬시는 말투(적극 세일즈 클로징)]` 과 `[응대 원칙]` 이 자동으로 붙습니다.
+- **약속 확정 · 거절 문구**도 프리셋이 정합니다: 확정 "약속 확정이에요! 🎉 {date} {time}, {location}에서 뵙기로 해요. … 설레는 마음으로 기다릴게요!", 첫 거절 대안 제시 "아, 그날은 어려우시군요 😊 그럼 12월 25일 (금)이나 12월 27일 (일) 중에 편하신 날 어때요? 장소도 편하신 곳으로 바꿔 드릴게요 (스타벅스 말고 다른 곳도 괜찮아요). 제가 좋은 자리로 준비해 둘게요, 어떤 날이 좋으세요? 😉", 물러서기 "아, 알겠습니다! 그럼 여기서는 제가 더 조르지 않을게요 😊 편하실 때 말씀 주시면 제가 맞춰서 다시 잡아 드릴게요."
+- **적극 세일즈 모드(기본)**: 첫 망설임·거절에는 대안 날짜·장소를 제시하며 밀당·클로징(`appointment_declined_followup`), 명시적 수신거부·강한 욕설에는 즉시 매너 있게 물러남 · 과한 성적 표현·성적 암시 금지 · 개인정보 요구 금지.
+- `friendly` 프리셋도 있습니다(정중·간결한 일반 상담 말투, 장식 없음 — 첫 거절에 바로 물러남).
+- `my_style` 프리셋 + **내 말투 복제(Style Clone)** — `learn_style_profile(samples=…)` 로 평소 카톡·문자·DM 문장 10~30줄에서 말투 지문(`style_profile`)과 Few-shot 예시 5~10개를 뽑아 `personas` 테이블(`style_profile_json`·`few_shot_json`)에 저장합니다.
+  - 추출: 평균 문장 길이 · 종결어미(`~요`/`~죠`/`~용`/`~음`/`~함`/반말) · 격식(존댓말/반말/혼합) · 웃음(`ㅋㅋ`/`ㅎㅎ`/`ㅠㅠ` …) 빈도 · 이모지 · 추임새·자주 쓰는 어휘 · 문장부호/줄바꿈 습관.
+  - 반영: LLM 시스템 프롬프트에 `[말투 지문 — 내 말투 복제(Style Clone)]` + `[실제 대화 예시 — Few-shot]` 자동 주입. **LLM 키가 없는 템플릿 폴백에서도** 종결어미(`~용` 등)·`ㅋㅋ`·이모지·추임새가 답장에 반영됩니다(`style_applied`).
+  - `tone_preset="my_style"`(기본) 또는 `tone_preset="charming"` 등 다른 톤 위에 지문 오버레이. 결과의 `has_style_profile`·`style_clone`·`style_applied` 로 확인.
+  - `configure_persona(clear_style_profile=True)` 로 지문 삭제.
 
 ```
 configure_persona(tone_preset="charming")                 # 기본값 복원
@@ -213,7 +222,8 @@ summarize_conversation_report(conversation_id) → reports/{conversation_id}_{YY
 export_calendar_ics() · list_appointments() 로 캘린더 내보내기/조회
 ```
 
-- 거절/불편 신호("그날은 어려워요") → `appointment_declined`(매너 있게 물러나는 답장, 목표는 `proposed` 유지).
+- 첫 거절/망설임("그날은 어려워요") → charming 은 `appointment_declined_followup`(대안 날짜·장소를 제시하며 다시 클로징, 목표 `proposed` 유지). 두 번째 거절 또는 명시적 수신거부("연락하지 마세요") → `appointment_declined`(매너 있게 물러남). 강한 욕설·환불·분쟁 등 트리거가 함께면 밀당 없이 에스컬레이션.
+- `simulate_reply` 결과의 `would_decline_followup`·`acceptance.soft_decline`·`acceptance.opt_out` 으로 거절 응답을 미리 확인할 수 있습니다.
 - 목표가 없어도 `finalize_appointment(conversation_id=…, date=…, start_time=…)` 로 즉시 생성·확정 가능.
 - `appointments` 테이블: `appointment_id · conversation_id · platform · user_id · user_name · title · memo · location · start_ts · end_ts · timezone · status · source · calendar_event_id · calendar_provider · calendar_link · ics_path · report_path · confirmed_at · meta_json`.
 
@@ -304,7 +314,7 @@ cp .env.example .env && docker compose up -d --build
 | LINE | `TALKBRIDGE_LINE_CHANNEL_ACCESS_TOKEN` · `LINE_CHANNEL_SECRET` · `LINE_BASE_URL` |
 | X | `X_BEARER_TOKEN` · `X_CONSUMER_KEY` · `X_CONSUMER_SECRET` · `X_ACCESS_TOKEN` · `X_ACCESS_TOKEN_SECRET` · `X_BOT_USER_ID` · `X_BOT_USERNAME` · `X_API_BASE` · `X_AUTH_MODE(auto/bearer/oauth1)` |
 | LLM(선택) | `OPENAI_API_KEY` · `OPENAI_MODEL` · `OPENAI_BASE_URL` · `GEMINI_API_KEY` · `GEMINI_MODEL` · `GEMINI_BASE_URL` · `LLM_PROVIDER(auto/openai/gemini/off)` · `LLM_TIMEOUT` |
-| 안전 게이트 | `ENABLE_LIVE=0` · `AUTO_REPLY=1` · `KILL_SWITCH=0` · `STOP_FILE` · `OFFLINE=0` · `X_DAILY_BUDGET_USD=2.00` · `MAX_CONSECUTIVE_AUTO_REPLIES=3` · `MAX_AUTO_REPLIES_PER_USER_PER_DAY=20` · `COOLDOWN_SEC=20` · `UNANSWERED_ESCALATE_AFTER=3` · `ESCALATION_ACK_ENABLED=1` · `ESCALATE_ON_NO_FAQ=1` |
+| 안전 게이트 | `ENABLE_LIVE=0` · `AUTO_REPLY=1` · `KILL_SWITCH=0` · `STOP_FILE` · `OFFLINE=0` · `X_DAILY_BUDGET_USD=50.00`(0=무제한) · `MAX_CONSECUTIVE_AUTO_REPLIES=0`(0=무제한, 별칭 `MAX_CONSECUTIVE_BOT_REPLIES`) · `MAX_AUTO_REPLIES_PER_USER_PER_DAY=0`(0=무제한) · `COOLDOWN_SEC=0`(0=없음, 별칭 `COOLDOWN_S`) · `UNANSWERED_ESCALATE_AFTER=3` · `ESCALATION_ACK_ENABLED=1` · `ESCALATE_ON_NO_FAQ=1` |
 | 랜덤 지연 | `X_DELAY_MIN_S=5.0` · `X_DELAY_MAX_S=25.0` · `LINE_DELAY_MIN_S=1.5` · `LINE_DELAY_MAX_S=8.0` · `TYPING_CPS=12.0` · `LINE_REPLY_TOKEN_SAFE_MAX_S=20.0` · `TEST_NO_SLEEP=0` |
 | 약속·캘린더·보고서 | `GOOGLE_CALENDAR_ACCESS_TOKEN` · `GOOGLE_CALENDAR_REFRESH_TOKEN` · `GOOGLE_CALENDAR_CLIENT_ID` · `GOOGLE_CALENDAR_CLIENT_SECRET` · `GOOGLE_CALENDAR_CREDENTIALS` · `GOOGLE_CALENDAR_ID=primary` · `GOOGLE_CALENDAR_API_BASE` · `GOOGLE_CALENDAR_TOKEN_URI` · `ICS_DIR=./data/calendar` · `REPORTS_DIR=./reports` |
 | 저장소·호스팅 | `DB_PATH=./data/talkbridge.db` · `SEED_SAMPLE=1` · `TRANSPORT=stdio` · `HOST` · `PORT` · `AUTH_TOKEN` · `ALLOWED_HOSTS` · `WATCH_INTERVAL_SEC=300` · `HTTP_TIMEOUT=15` |
@@ -319,20 +329,21 @@ cp .env.example .env && docker compose up -d --build
 ## 9. 테스트 · 검증
 
 ```bash
-python -m pytest           # 91 tests
+python -m pytest           # 108 tests
 ```
 
 | 파일 | 검증 내용 |
 |---|---|
+| `tests/test_style_clone.py` | 내 말투 복제(Style Clone) — 샘플 줄 정리 · 말투 지문 추출(평균 문장 길이·종결어미·격식·ㅋㅋ/ㅎㅎ·이모지·추임새·문장부호) · 반말/`~용` 종결어미 · Few-shot 5~10개 · LLM 프롬프트 블록 주입 · 템플릿 폴백 반영(`ㅋㅋ`·이모지·`~용`) · `personas` 테이블 저장 · `simulate_reply` 말투 반영 · 채널 페르소나·오류 검증 |
 | `tests/test_delay.py` | 플랫폼별 `[min,max]` 랜덤 지연 범위 · 글자수 가산·클램프 · `TYPING_CPS` · override(0/고정) · LINE replyToken 안전 상한(기본 범위는 항상 reply, 60초 범위에서는 초과분만 push 폴백) · `TEST_NO_SLEEP` 시 sleep 미호출 / 해제 시 sleep 호출 · 페르소나 속도 프로파일 · 경계 반전 보정 |
 | `tests/test_line_adapter.py` | `X-Line-Signature` HMAC-SHA256 검증(정상·변조·시크릿 불일치·빈 값) · 웹훅 파싱(텍스트·follow·스티커/그룹) · reply/push 모의 HTTP(URL·Bearer·본문·5000자 절단) · replyToken 우선 + push 폴백 · 자격증명 미설정/오류 |
 | `tests/test_x_adapter.py` | 크레딧 단가표 · OAuth 1.0a 헤더 구조·결정성·RFC 5849 독립 재계산 일치·쿼리 포함 · Bearer/OAuth1 선택(auto/bearer/oauth1) · 샘플/Account Activity 파싱(자기 메시지 `is_self`) · 멘션/DM 조회·답글/DM 발송 모의 HTTP · CRC·웹훅 서명 |
-| `tests/test_guard.py` | PII(이메일·전화·주민번호·카드) 마스킹 & 오탐 없음 · 욕설·금칙어 마스킹 · 환불/결제오류/분쟁/욕설/금칙어/PII 트리거 · 발신 정리 · 약속 수락/거절 감지 · 킬 스위치(env·STOP·DB) · 쿨다운 |
-| `tests/test_persona_faq.py` | 기본 페르소나(`charming`) 시드 · 톤 프리셋 전환·직접 지정 우선·검증 오류 · 속도 프로파일 적용/채널별 분리/리셋 · FAQ 검증·매칭(키워드·정규식·우선순위·platform·requires_human) · FAQ charming 스타일링 vs friendly · LLM(OpenAI·Gemini 모의 HTTP·오류 폴백) · 확정/거절 문구 |
-| `tests/test_engine.py` | 상태·샘플 대화·히스토리 · FAQ 드라이런 응답(톤·지연) · 중복/자기/비텍스트/미지원 무시 · follow 인사 · FAQ 미매칭·requires_human 에스컬레이션 · LINE 라이브(reply·push·긴 지연 push 폴백) · X 멘션·DM 라이브 + 비용 원장($0.010/$0.015) · 드라이런 무비용 · 환불/결제오류/PII/분쟁/욕설/금칙어 에스컬레이션·ack·재사용·해결 · 연속 미답변 · 연속 상한·쿨다운·일일 상한 · 킬 스위치 3종 · 모드 on/off · X 일일 예산 상한 · `simulate_reply` 순수성·톤·지연·루프 가드 예측 · 운영자 `send_reply`(드라이런/라이브 LINE push·X 답글) · 비용 리포트 집계 · 진단 · 이벤트 입력 형태(LINE 웹훅·X 샘플·JSON·목록) |
-| `tests/test_appointments_calendar.py` | 목표 검증·생성·갱신 · **E2E**: 목표 → FAQ 대화 → 수락 감지 → 확정 → `.ics` 내용 검증(DTSTART/DTEND Asia/Seoul·SUMMARY·LOCATION·UID·VALARM·CRLF·folding ≤75옥텟) → Google Calendar 모의 HTTP 등록(Bearer·요청 본문·event_id/htmlLink 저장) → 확정 답장(charming·replyToken) → `export_calendar_ics`·`list_appointments` → `summarize_conversation_report` Markdown 내용·경로 검증 · Google 미설정 `.ics`+이벤트 JSON 대체 · 드라이런 시 Google 미호출 · refresh token 흐름·캐시 · 거절 후 매너 있게 물러나기 → 시간 변경 직접 확정 · 다른 타임존 UTC 표기·이스케이프 |
+| `tests/test_guard.py` | PII(이메일·전화·주민번호·카드) 마스킹 & 오탐 없음 · 욕설·금칙어 마스킹 · 환불/결제오류/분쟁/욕설/금칙어/PII 트리거 · 발신 정리 · 약속 수락/거절 감지(가벼운 거절 `soft_decline` vs 명시적 수신거부 `opt_out`) · 킬 스위치(env·STOP·DB) · 쿨다운 |
+| `tests/test_persona_faq.py` | 기본 페르소나(`charming`) 시드 · 톤 프리셋 전환(charming/friendly/my_style)·직접 지정 우선·검증 오류 · 적극 세일즈 클로징 지침 · 거절 대안 문구(`decline_followup_text`) · my_style 말투 지문 프롬프트 주입 · 속도 프로파일 적용/채널별 분리/리셋 · FAQ 검증·매칭(키워드·정규식·우선순위·platform·requires_human) · FAQ charming 스타일링 vs friendly · LLM(OpenAI·Gemini 모의 HTTP·오류 폴백) · 확정/거절 문구 |
+| `tests/test_engine.py` | 상태·샘플 대화·히스토리 · 적극 세일즈 기본값(연속 상한·일일 상한·쿨다운 0=무제한, X 예산 $50, 별칭 env) · FAQ 드라이런 응답(톤·지연) · 중복/자기/비텍스트/미지원 무시 · follow 인사 · FAQ 미매칭·requires_human 에스컬레이션 · LINE 라이브(reply·push·긴 지연 push 폴백) · X 멘션·DM 라이브 + 비용 원장($0.010/$0.015) · 드라이런 무비용 · 환불/결제오류/PII/분쟁/욕설/금칙어 에스컬레이션·ack·재사용·해결 · 연속 미답변 · 연속 상한·쿨다운·일일 상한(env 로 조였을 때) · 킬 스위치 3종 · 모드 on/off · X 일일 예산 상한·0=무제한 · 첫 거절 대안 제시 → 두 번째 거절 물러서기 · 수신거부·욕설 비밀당 · friendly 즉시 물러서기 · 말투 복제(`learn_style_profile`/`clone_my_style`) → `simulate_reply` 반영·LLM 프롬프트 주입 · `simulate_reply` 순수성·톤·지연·루프 가드 예측 · 운영자 `send_reply`(드라이런/라이브 LINE push·X 답글) · 비용 리포트 집계 · 진단 · 이벤트 입력 형태(LINE 웹훅·X 샘플·JSON·목록) |
+| `tests/test_appointments_calendar.py` | 목표 검증·생성·갱신 · **E2E**: 목표 → FAQ 대화 → 수락 감지 → 확정 → `.ics` 내용 검증(DTSTART/DTEND Asia/Seoul·SUMMARY·LOCATION·UID·VALARM·CRLF·folding ≤75옥텟) → Google Calendar 모의 HTTP 등록(Bearer·요청 본문·event_id/htmlLink 저장) → 확정 답장(charming·replyToken) → `export_calendar_ics`·`list_appointments` → `summarize_conversation_report` Markdown 내용·경로 검증 · Google 미설정 `.ics`+이벤트 JSON 대체 · 드라이런 시 Google 미호출 · refresh token 흐름·캐시 · 첫 거절 대안 제시 → 두 번째 거절 후 물러나기 → 시간 변경 직접 확정 · 다른 타임존 UTC 표기·이스케이프 |
 | `tests/test_remote_server.py` | `resolve_remote_config` · HTTP 앱 빌드 · `/healthz` 내용 · Bearer 인증(401/200, `/healthz` 예외) · SSE · 무토큰 개방 · DB 장애 시 503 · **`/webhooks/line`**(서명 401·시크릿 미설정 503·JSON 오류 400·정상 200 즉시응답 + 백그라운드 6이벤트 처리·replyToken 답장 6건·**백그라운드 랜덤 지연 sleep 기록 후 reply**) · **`/webhooks/x`**(CRC 503/200/400·서명 401·정상 200 + 백그라운드 처리 + 수신 비용 기록) · CLI HTTP 서버 기동 실연결 |
-| `tests/test_cli.py` | `--check`(도구 20·필수 14·샘플 체크·지연 기본값·토큰 비노출) · `--list-tools` · 잘못된 transport · **MCP stdio 실연결**(initialize → tools/list 20개 스키마 → 20개 도구 호출 체인: 상태·조회·simulate·configure_persona 톤/속도·FAQ upsert·process_incoming_event·에스컬레이션·resolve·send_reply·모드·킬 스위치·약속 목표/확정/ICS/보고서·비용·진단·오류 후 생존) · **워커 `--once`**(샘플 4이벤트: dry_run 2·escalated 2·지연 4건 [5,25]·에스컬레이션 3·비용 0, 두 번째 실행 중복 무시 4) · 워커 킬 스위치 차단 · 자동응답 off |
+| `tests/test_cli.py` | `--check`(도구 22·필수 14·추가 8·샘플 체크·지연 기본값·적극 세일즈 기본값·토큰 비노출) · `--list-tools` · 잘못된 transport · **MCP stdio 실연결**(initialize → tools/list 22개 스키마 → 도구 호출 체인: 상태·조회·simulate·configure_persona 톤/속도·FAQ upsert·말투 복제(`learn_style_profile`/`clone_my_style` → simulate 반영)·process_incoming_event·에스컬레이션·resolve·send_reply·모드·킬 스위치·약속 목표/확정/ICS/보고서·비용·진단·오류 후 생존) · **워커 `--once`**(샘플 4이벤트: dry_run 2·escalated 2·지연 4건 [5,25]·에스컬레이션 3·비용 0, 두 번째 실행 중복 무시 4) · 워커 킬 스위치 차단 · 자동응답 off |
 
 ---
 
@@ -344,7 +355,8 @@ python -m pytest           # 91 tests
 - **수락 감지**: 키워드/구문 기반(예: "좋아요", "그때 뵐게요", "어려워요", "다른 시간")입니다. 상대가 다른 시간·장소를 제안하는 복잡한 협상은 자동으로 바꾸지 않으며, 운영자가 `finalize_appointment(..., date/start_time/location)` 로 조정해 확정합니다.
 - **시간대**: 기본 `Asia/Seoul`(KST +09). `.ics` 는 Asia/Seoul 이면 `TZID=Asia/Seoul` + `VTIMEZONE`, 그 외 타임존은 UTC `Z` 표기입니다.
 - **보고서 파일명**: `reports/{conversation_id}_{YYYY-MM-DD}.md` — 대화 ID 의 `:` 는 유지하고 경로 구분자만 `_` 로 치환합니다(Windows 에서는 파일명 제약에 주의).
-- **드라이런에서도 연속 자동응답 카운터·에스컬레이션·약속 확정·.ics 는 동작**합니다(실제 발송·Google 등록만 차단). 루프 가드까지 드라이런으로 검증할 수 있지만, 같은 테스트 사용자에게 연속 3건 이상 자동응답하면 4번째는 `consecutive_limit` 에스컬레이션이 됩니다(`TALKBRIDGE_MAX_CONSECUTIVE_AUTO_REPLIES=0` 이면 비활성).
+- **드라이런에서도 연속 자동응답 카운터·에스컬레이션·약속 확정·.ics 는 동작**합니다(실제 발송·Google 등록만 차단). 루프 가드는 기본 무제한(`=0`)이라 그대로는 걸리지 않고, `TALKBRIDGE_MAX_CONSECUTIVE_AUTO_REPLIES=3` 등으로 조이면 4번째부터 `consecutive_limit` 에스컬레이션이 됩니다.
+- **내 말투 복제(Style Clone)**: 말투 지문은 키워드·정규식·휴리스틱 기반이라 문장의 의미까지 이해하지는 않습니다. LLM 키가 있으면 지문+Few-shot 이 시스템 프롬프트에 들어가 자연스럽게 재현되고, LLM 이 없으면 템플릿 폴백에 종결어미(`~용` 등)·`ㅋㅋ`·이모지·추임새를 덧입히는 수준까지 반영됩니다(FAQ 사실·숫자는 바꾸지 않음).
 - **`--check` 와 샘플 시드**: `--check` 는 기본 설정(`TALKBRIDGE_SEED_SAMPLE=1`)에서 샘플 대화/메시지/에스컬레이션 시드까지 확인합니다. 샘플 시드를 끄면 그 항목은 검사에서 제외됩니다.
 - **보안**: 원격 HTTP 모드에서 `TALKBRIDGE_AUTH_TOKEN` 이 비어 있으면 인증 없이 열립니다(로그에 경고). `/webhooks/*` 는 Bearer 예외이지만 LINE 서명(시크릿 미설정 시 503)·X 서명으로 보호됩니다. 킬 스위치·STOP 파일은 파일시스템/DB 접근 권한으로 보호됩니다.
 - **공식 제품 아님**: LINE·X·Google 의 공식 제품이 아니며, 각 플랫폼 약관·자동화 정책·광고 표시 규정을 준수해 사용해야 합니다.

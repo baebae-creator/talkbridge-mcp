@@ -142,3 +142,19 @@ def test_check_cooldown_blocks_recent_auto_reply(monkeypatch, session):
     with session() as conn:
         conv = {"conversation_id": "line:U1", "last_auto_reply_ts": now_iso()}
         assert guard_mod.check_cooldown(conn, s0, conversation=conv, platform="line", user_id="U1")["blocked"] is False
+
+
+def test_detect_appointment_acceptance_soft_decline_and_opt_out():
+    """가벼운 망설임·거절(soft_decline)과 명시적 수신거부(opt_out)를 구분한다."""
+    soft = guard_mod.detect_appointment_acceptance("그날은 어려워요. 다른 시간으로 해주세요")
+    assert soft["negative"] is True and soft["soft_decline"] is True and soft["opt_out"] is False
+    assert soft["accepted"] is False and soft["opt_out_matched"] == []
+
+    for phrase in ("관심 없어요. 연락하지 마세요", "수신거부할게요", "그만 보내세요", "스팸 신고할게요", "not interested", "unsubscribe please", "do not contact me", "leave me alone"):
+        r = guard_mod.detect_appointment_acceptance(phrase)
+        assert r["opt_out"] is True and r["negative"] is True and r["soft_decline"] is False and r["accepted"] is False, phrase
+        assert r["opt_out_matched"], phrase
+
+    # 좋아요 + 거절 혼합은 수락 아님(기존 규칙 유지)
+    mix = guard_mod.detect_appointment_acceptance("좋아요 라고 하고 싶지만 연락하지 마세요")
+    assert mix["accepted"] is False and mix["opt_out"] is True

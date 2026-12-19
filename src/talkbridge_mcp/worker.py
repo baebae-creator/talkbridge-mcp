@@ -49,9 +49,7 @@ def _x_poll_blockers(settings: Any, spent_today: float) -> list[str]:
         reasons.append("TALKBRIDGE_ENABLE_LIVE=0 (드라이런 — 실 X API 호출 안 함)")
     if not settings.x_configured():
         reasons.append("X API 자격증명 미설정 (TALKBRIDGE_X_BEARER_TOKEN 또는 OAuth 1.0a 4종)")
-    if settings.x_daily_budget_usd <= 0:
-        reasons.append("X API 일일 비용 상한이 0 입니다 (TALKBRIDGE_X_DAILY_BUDGET_USD)")
-    elif spent_today >= settings.x_daily_budget_usd:
+    if settings.x_daily_budget_usd > 0 and spent_today >= settings.x_daily_budget_usd:
         reasons.append(f"X API 일일 비용 상한 소진 (${spent_today:.4f}/${settings.x_daily_budget_usd:.2f})")
     return reasons
 

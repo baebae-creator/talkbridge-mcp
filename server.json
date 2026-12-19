@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.baebae-creator/talkbridge-mcp",
   "title": "TalkBridge — Sales Conversation & Appointment MCP for X and LINE (판매자·영업자·컨설턴트용 자동 세일즈 대화 + 약속 성사 + 캘린더/리포트 MCP)",
-  "description": "TalkBridge is an MCP server for sellers, sales reps and consultants running lead conversations on X (Twitter) API v2 and LINE Messaging API: 24/7 auto-replies with a persona + FAQ rules + optional LLM (OpenAI/Gemini), a charming flirtatious sales-closing tone preset ('charming') that turns small talk into booked meetings while backing off politely on rejection, PII/banned-word masking, escalation queue (refund, dispute, payment error, abuse, PII, unanswered streak), loop/cooldown guards, an X API daily cost cap, kill switch, human-like random reply delay (platform min/max jitter + typing time, LINE replyToken-safe push fallback), appointment goals with acceptance detection and finalize, iCalendar (.ics) export + Google Calendar registration, and Markdown conversation summary reports (reports/{conversation_id}_{date}.md). Works fully offline with built-in sample conversations/events (is_sample: true); live sending requires TALKBRIDGE_ENABLE_LIVE=1. Not affiliated with LINE or X.",
+  "description": "TalkBridge is an MCP server for sellers, sales reps and consultants running lead conversations on X (Twitter) API v2 and LINE Messaging API: 24/7 auto-replies with a persona + FAQ rules + optional LLM (OpenAI/Gemini), a charming sales-closing tone preset ('charming', aggressive sales mode by default: on a first hesitation/decline it suggests alternative dates/places and keeps closing, while backing off politely on explicit opt-out or strong abuse), my-style cloning (learn_style_profile/clone_my_style extracts a style profile + few-shot examples from the user's own messages and injects them into the LLM prompt and template fallback), PII/banned-word masking, escalation queue (refund, dispute, payment error, abuse, PII, unanswered streak), loop/cooldown guards (unlimited by default, tighten via env), an X API daily cost cap (default $50, 0 = unlimited), kill switch, human-like random reply delay (platform min/max jitter + typing time, LINE replyToken-safe push fallback), appointment goals with acceptance detection and finalize, iCalendar (.ics) export + Google Calendar registration, and Markdown conversation summary reports (reports/{conversation_id}_{date}.md). Works fully offline with built-in sample conversations/events (is_sample: true); live sending requires TALKBRIDGE_ENABLE_LIVE=1. Not affiliated with LINE or X.",
   "version": "0.1.0",
   "packages": [
     {
@@ -91,11 +91,11 @@
         },
         {
           "name": "TALKBRIDGE_X_DAILY_BUDGET_USD",
-          "description": "Daily X API cost cap in USD (estimated unit costs: DM receive $0.010, DM send $0.015, mention reply $0.010, mention read $0.005).",
+          "description": "Daily X API cost cap in USD (estimated unit costs: DM receive $0.010, DM send $0.015, mention reply $0.010, mention read $0.005). 0 = unlimited. Default is generous (aggressive sales mode).",
           "isRequired": false,
           "isSecret": false,
-          "default": "2.00",
-          "placeholder": "2.00"
+          "default": "50.00",
+          "placeholder": "50.00"
         },
         {
           "name": "TALKBRIDGE_X_DELAY_MIN_S",
@@ -206,6 +206,7 @@
         "auto-reply",
         "sales-closing",
         "charming-tone",
+        "style-clone",
         "persona",
         "faq",
         "escalation",
