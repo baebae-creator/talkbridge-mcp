@@ -29,6 +29,7 @@ def test_extract_style_profile_fields():
     assert p["laugh"]["sentence_rate"] >= 0.5
     assert any(f["word"] == "진짜" for f in p["fillers"])
     assert p["punctuation"]["period_rate"] == 0.0 and p["punctuation"]["question_rate"] > 0
+    assert p["line_habits"]["avg_spaces_per_sentence"] > 0 and p["line_habits"]["spacing_style"] == "띄어쓰기 위주"
     assert 12.0 <= p["avg_sentence_chars"] <= 20.0
     assert 5 <= len(p["few_shot_examples"]) <= 10
     assert "안녕하세요! 오늘 날씨 진짜 좋네요ㅋㅋ" in p["few_shot_examples"]

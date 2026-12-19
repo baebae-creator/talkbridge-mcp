@@ -257,6 +257,7 @@ def extract_style_profile(samples: Any) -> dict[str, Any]:
     }
     avg_sentence_chars = round(sum(len(s) for s in sentences) / n_sent, 1)
     avg_line_chars = round(sum(len(line) for line in lines) / max(1, n_lines), 1)
+    avg_spaces = round(sum(s.count(" ") for s in sentences) / n_sent, 1)
 
     top_ending_text = " · ".join(e["ending"] for e in endings[:3]) if endings else "특징 없음"
     summary_parts = [
@@ -297,6 +298,8 @@ def extract_style_profile(samples: Any) -> dict[str, Any]:
         "line_habits": {
             "sentences_per_line": round(len(sentences) / max(1, n_lines), 2),
             "avg_line_chars": avg_line_chars,
+            "avg_spaces_per_sentence": avg_spaces,
+            "spacing_style": "띄어쓰기 위주" if avg_spaces >= 1.0 else "붙여쓰기 위주",
         },
         "few_shot_examples": few_shot,
         "summary": summary,
@@ -329,7 +332,8 @@ def style_prompt_block(profile: Optional[dict[str, Any]], examples: Optional[lis
         "[말투 지문 — 내 말투 복제(Style Clone)]",
         f"- 요약: {profile.get('summary', '')}",
         f"- 격식/종결어미: {profile.get('formality', '혼합')}({profile.get('speech_level', '혼합')}) · 주요 종결어미: {ending_text}",
-        f"- 길이: 평균 문장 {profile.get('avg_sentence_chars', 0)}자 · 한 줄 {profile.get('avg_line_chars', 0)}자 · 한 줄에 문장 {habits.get('sentences_per_line', 1)}개",
+        f"- 길이: 평균 문장 {profile.get('avg_sentence_chars', 0)}자 · 한 줄 {profile.get('avg_line_chars', 0)}자 · 한 줄에 문장 {habits.get('sentences_per_line', 1)}개"
+        f" · 문장당 띄어쓰기 {habits.get('avg_spaces_per_sentence', 0)}회({habits.get('spacing_style', '')})",
         f"- 웃음 표현: {laugh_text} (문장의 {int(round(float(laugh.get('sentence_rate') or 0) * 100))}%에 사용)",
         f"- 이모지: {emoji_text} (문장의 {int(round(float(profile.get('emoji_sentence_rate') or 0) * 100))}%에 사용)",
         f"- 추임새: {filler_text} · 자주 쓰는 어휘: {word_text}",
