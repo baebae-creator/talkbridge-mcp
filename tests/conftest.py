@@ -20,7 +20,7 @@ if str(SRC) not in sys.path:
 
 from talkbridge_mcp import calendar as calendar_mod  # noqa: E402
 from talkbridge_mcp import config, db  # noqa: E402
-from talkbridge_mcp.adapters import base, line as line_adapter, x as x_adapter  # noqa: E402
+from talkbridge_mcp.adapters import base, kakao as kakao_adapter, line as line_adapter, x as x_adapter  # noqa: E402
 
 
 class HttpMock:
@@ -81,6 +81,7 @@ def http_mock(monkeypatch):
     monkeypatch.setattr(base, "http_request", mock)
     monkeypatch.setattr(line_adapter, "http_request", mock)
     monkeypatch.setattr(x_adapter, "http_request", mock)
+    monkeypatch.setattr(kakao_adapter, "http_request", mock)
     return mock
 
 

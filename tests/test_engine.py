@@ -28,7 +28,7 @@ def x_dm(event_id, user_id, text, thread="dm_thread_1"):
 def test_get_status_defaults(settings, session):
     with session() as conn:
         st = engine.get_status(conn, settings)
-    assert st["ok"] is True and st["server"] == "talkbridge-mcp" and st["version"] == "0.1.0"
+    assert st["ok"] is True and st["server"] == "talkbridge-mcp" and st["version"] == "0.2.0"
     assert st["platforms"]["line"]["configured"] is False and st["platforms"]["x"]["configured"] is False
     assert st["llm"]["provider"] is None
     assert st["auto_reply"]["mode"] == "auto" and st["auto_reply"]["source"] == "env"

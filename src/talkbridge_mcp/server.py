@@ -1,17 +1,21 @@
-"""TalkBridge (talkbridge-mcp) MCP 서버 (stdio 기본) — v0.1.0
+"""TalkBridge (talkbridge-mcp) MCP 서버 (stdio 기본) — v0.2.0
 
-X(트위터) API v2 + LINE Messaging API(공식계정)를 연결해 24시간 자동 대화를 수행하고,
-약속 잡기 → 캘린더 정리(.ics / Google Calendar) → 대화 요약 보고서까지 이어 주는
-판매자·영업자·컨설턴트용 MCP 서버입니다.
+X(트위터) API v2 + LINE Messaging API(공식계정) + 카카오톡 비즈니스(오픈빌더 스킬 서버 + 상담톡·알림톡 딜러사)를
+연결해 24시간 자동 대화를 수행하고, 약속 잡기 → 캘린더 정리(.ics / Google Calendar) → 대화 요약 보고서까지
+이어 주는 판매자·영업자·컨설턴트용 MCP 서버입니다.
 
-도구 22개:
-  1) 상태·조회 (4)   get_status · list_conversations · get_conversation_history · get_cost_report
+도구 24개:
+  1) 상태·조회 (5)   get_status · get_channel_status · list_conversations · get_conversation_history · get_cost_report
   2) 자동응답·운영 (12)
-     send_reply · configure_persona · learn_style_profile · clone_my_style · upsert_faq_rule · list_faq_rules · simulate_reply
+     send_reply · configure_persona · list_concept_presets · learn_style_profile · clone_my_style · upsert_faq_rule · list_faq_rules · simulate_reply
      process_incoming_event · list_escalations · resolve_escalation · set_auto_reply_mode · set_kill_switch
   3) 약속·캘린더·보고서 (6)
      set_appointment_goal · finalize_appointment · list_appointments · export_calendar_ics
      summarize_conversation_report · get_talkbridge_status
+  (도구 수: 상태·조회 4 + 가이드 2(get_channel_status·list_concept_presets) + 운영·약속 = 24)
+
+컨셉 프리셋(configure_persona 의 tone_preset): charming(적극 세일즈 클로징) · sales(같은 동작) · friendly(친근한 일상 응대)
+  · clinic(🏥 병원·클리닉 예약) · shop(💇 샵·매장 예약) · flirt(💘 바람둥이/연애·썸) · my_style(내 말투 복제)
 
 실행:
   python -m talkbridge_mcp.server            # MCP stdio 서버(기본)
@@ -22,13 +26,14 @@ X(트위터) API v2 + LINE Messaging API(공식계정)를 연결해 24시간 자
 
 원격 HTTP 모드(환경변수: TALKBRIDGE_TRANSPORT · TALKBRIDGE_HOST · TALKBRIDGE_PORT):
   - TALKBRIDGE_AUTH_TOKEN 이 있으면 모든 요청에 Authorization: Bearer <토큰> 이 필요합니다.
-    (/healthz · /webhooks/line · /webhooks/x 예외 — 웹훅은 플랫폼 서명으로 검증)
+    (/healthz · /webhooks/line · /webhooks/x · /webhook/kakao 예외 — 웹훅은 플랫폼 서명·공유 비밀로 검증)
   - GET /healthz · POST /webhooks/line (X-Line-Signature) · GET|POST /webhooks/x (CRC/서명)
+  - POST /webhook/kakao (별칭 /webhooks/kakao) — 카카오 i 오픈빌더 스킬 요청 → 스킬 응답(v2.0) 동기 반환
   - TALKBRIDGE_ALLOWED_HOSTS 로 Host 허용 목록(DNS 리바인딩 보호) 설정
 
 API 키가 없어도 내장 샘플 대화/이벤트(is_sample: true)로 100% 동작합니다.
 실발송은 TALKBRIDGE_ENABLE_LIVE=1 게이트를 통과해야만 일어납니다.
-"대화의 다리를 놓고, 약속까지 이어 주세요." — TalkBridge 는 LINE·X 의 공식 제품이 아닙니다.
+"대화의 다리를 놓고, 약속까지 이어 주세요." — TalkBridge 는 LINE·X·카카오의 공식 제품이 아닙니다.
 """
 
 from __future__ import annotations
@@ -52,14 +57,15 @@ from . import __version__, config, db, engine, remote
 from .util import parse_json_arg, to_json
 
 _INSTRUCTIONS = (
-    "TalkBridge 는 X(트위터)·LINE 공식계정용 24시간 자동 대화 MCP 입니다 — 판매자·영업자·컨설턴트가 "
-    "잠재고객과의 대화에서 부담 없이 호감을 사고 미팅 약속을 성사시켜 캘린더와 보고서로 정리하도록 돕습니다. "
-    "① get_status 로 연결·실발송 게이트·킬 스위치·자동응답 모드·X 예산·응답 속도를 확인합니다. "
-    "② configure_persona 로 톤 프리셋(charming 꼬시는 세일즈 말투 / friendly 상담 말투 / my_style 내 말투 복제)·금칙어·템플릿·응답 속도 프로파일을 정하고, "
-    "learn_style_profile(또는 clone_my_style) 로 평소 보낸 실제 문장에서 말투 지문과 Few-shot 예시를 뽑아 내 말투를 복제하게 하고, "
+    "TalkBridge 는 X(트위터)·LINE 공식계정·카카오톡 비즈니스(오픈빌더 스킬 서버 + 상담톡·알림톡)용 24시간 자동 대화 MCP 입니다 — "
+    "판매자·영업자·컨설턴트·병원·샵이 잠재고객과의 대화에서 호감을 사고 미팅·예약 약속을 성사시켜 캘린더와 보고서로 정리하도록 돕습니다. "
+    "① get_status·get_channel_status 로 연결·실발송 게이트·킬 스위치·자동응답 모드·X 예산·응답 속도와 채널별 상태(LINE / X / kakao_biz)를 확인합니다. "
+    "② list_concept_presets 로 실전 컨셉 프리셋(💼 적극 세일즈 클로징 charming·sales, 😊 친근한 일상 응대 friendly, "
+    "🏥 병원·클리닉 예약 clinic, 💇 샵·매장 예약 shop, 💘 바람둥이/연애·썸 flirt, 🎨 내 말투 복제 my_style)의 시스템 프롬프트·추천 캘린더 제목/장소 템플릿·시뮬레이터 시나리오를 보고, "
+    "configure_persona 로 tone_preset·금칙어·템플릿·응답 속도를 정하고, learn_style_profile(또는 clone_my_style) 로 내 말투를 복제하게 하며, "
     "upsert_faq_rule·list_faq_rules 로 FAQ 를 관리합니다. "
     "③ simulate_reply 로 DB 를 바꾸지 않고 응답·에스컬레이션·랜덤 지연을 미리 보고, "
-    "process_incoming_event 로 수신 이벤트(LINE 웹훅/X 멘션·DM/정규화 이벤트)를 자동응답 파이프라인에 넣습니다. "
+    "process_incoming_event 로 수신 이벤트(LINE 웹훅/X 멘션·DM/카카오 오픈빌더 스킬 요청/정규화 이벤트)를 자동응답 파이프라인에 넣습니다. "
     "④ 환불·분쟁·결제오류·욕설·금칙어·PII·연속 미답변은 자동응답 대신 에스컬레이션 큐로 가며(list_escalations·resolve_escalation), "
     "자기 메시지·중복 무시는 항상 유지되고, 연속 상한·쿨다운·X 일일 비용 상한(TALKBRIDGE_X_DAILY_BUDGET_USD)·킬 스위치(set_kill_switch)는 "
     "기본 무제한/0(적극 세일즈 모드)이며 원할 때 환경변수로 조입니다. "
@@ -68,8 +74,10 @@ _INSTRUCTIONS = (
     "finalize_appointment 호출로 확정되어 .ics 파일 생성 · Google Calendar 등록(설정 시) · 확정 안내 답장까지 진행됩니다. "
     "⑦ list_appointments·export_calendar_ics 로 캘린더를 내보내고, summarize_conversation_report 로 "
     "reports/{conversation_id}_{date}.md 요약 보고서를 만듭니다. "
+    "⑧ 카카오톡 비즈니스는 카카오 i 오픈빌더 스킬 서버(POST /webhook/kakao, 스킬 응답 v2.0)와 "
+    "상담톡·알림톡 딜러사 아웃바운드(Solapi / NHN Cloud / Bizmsg / 범용 REST)를 지원합니다 — 일반 개인 카카오톡은 연결할 수 없고 사업자 카카오톡 채널 전용입니다. "
     "API 키가 없어도 내장 샘플 대화·이벤트(is_sample: true)로 전부 동작하며, 실제 발송은 TALKBRIDGE_ENABLE_LIVE=1 이후에만 일어납니다. "
-    "TalkBridge 는 LINE·X 의 공식 제품이 아닙니다."
+    "TalkBridge 는 LINE·X·카카오의 공식 제품이 아닙니다."
 )
 
 try:  # mcp 2.x MCPServer 는 version 인자를 받는다
@@ -141,8 +149,34 @@ async def x_webhook(request):  # noqa: ANN001, ANN201
     return JSONResponse(payload, status_code=status, background=bg)
 
 
+async def _handle_kakao_skill_request(request):  # noqa: ANN001, ANN201
+    """카카오 i 오픈빌더 스킬 요청 → 동기 스킬 응답(v2.0). Starlette threadpool 에서 엔진 실행(이벤트 루프 비차단)."""
+    from starlette.concurrency import run_in_threadpool
+    from starlette.responses import JSONResponse
+
+    body = await request.body()
+    secret_header = request.headers.get("x-talkbridge-secret", "")
+    try:
+        status, payload = await run_in_threadpool(remote.handle_kakao_skill, body, secret_header, None, 0.0)
+    except Exception as exc:  # noqa: BLE001 - 오픈빌더에는 항상 JSON 응답
+        status, payload = 500, {"ok": False, "error": type(exc).__name__, "message": str(exc)[:300]}
+    return JSONResponse(payload, status_code=status)
+
+
+@mcp.custom_route(remote.KAKAO_WEBHOOK_PATH, methods=["POST"])
+async def kakao_webhook(request):  # noqa: ANN001, ANN201
+    """카카오톡 비즈니스 — 카카오 i 오픈빌더 스킬 서버. 스킬 요청(userRequest)을 받아 오픈빌더 스킬 응답(v2.0)을 돌려준다."""
+    return await _handle_kakao_skill_request(request)
+
+
+@mcp.custom_route(remote.KAKAO_WEBHOOK_ALIAS_PATH, methods=["POST"])
+async def kakao_webhook_alias(request):  # noqa: ANN001, ANN201
+    """`/webhook/kakao` 별칭 라우트(다른 웹훅 경로 `/webhooks/*` 와 같은 모양)."""
+    return await _handle_kakao_skill_request(request)
+
+
 # ===========================================================================
-# 1) 상태·조회 (4)
+# 1) 상태·조회 (4 + 가이드 2)
 # ===========================================================================
 @mcp.tool()
 def get_status() -> str:
@@ -151,11 +185,33 @@ def get_status() -> str:
 
 
 @mcp.tool()
+def get_channel_status() -> str:
+    """채널별 연결 상태 — LINE · X · 카카오톡 비즈니스(오픈빌더 스킬 서버 + 상담톡/알림톡 딜러사) + 컨셉 프리셋 요약.
+
+    비밀 값은 노출하지 않고 설정 여부·누락 항목·웹훅 경로(/webhooks/line · /webhooks/x · /webhook/kakao)·
+    실발송 가능 여부(live_ready)와 차단 사유를 돌려줍니다. 카카오톡 비즈니스 항목에는 딜러사(Solapi/NHN/Bizmsg/generic),
+    스킬 설정·아웃바운드 설정 여부, "일반 개인 카톡 불가" 안내가 포함됩니다.
+    """
+    return _run(_db_call, engine.get_channel_status)
+
+
+@mcp.tool()
+def list_concept_presets() -> str:
+    """실전 컨셉 프리셋 전체 — 각 프리셋의 시스템 프롬프트·추천 캘린더 일정 제목/장소 템플릿·시뮬레이터 시나리오 예시.
+
+    프리셋 ID: charming(적극 세일즈 클로징) · sales(같은 동작) · friendly(친근한 일상 응대) ·
+    clinic(🏥 병원·클리닉 예약) · shop(💇 샵·매장 예약) · flirt(💘 바람둥이/연애·썸) · my_style(내 말투 복제).
+    configure_persona(tone_preset=...) 로 전환하고, set_appointment_goal 의 제목을 비워 두면 컨셉별 추천 제목이 채워집니다.
+    """
+    return _run(engine.list_concept_presets)
+
+
+@mcp.tool()
 def list_conversations(platform: str = "all", status: str = "all", limit: int = 50, include_sample: bool = True) -> str:
     """대화 목록 — 플랫폼/상태 필터, 마지막 메시지·메시지 수·열린 에스컬레이션·약속 수 포함.
 
     Args:
-        platform: all(기본) | line | x.
+        platform: all(기본) | line | x | kakao_biz.
         status: all(기본) | open | escalated | closed.
         limit: 최대 개수(기본 50, 최대 200).
         include_sample: 내장 샘플 대화(is_sample) 포함 여부.
@@ -174,7 +230,7 @@ def get_conversation_history(
 
     Args:
         conversation_id: 예: "line:Uline_sample_001" · "x:dm:x_sample_101". 비우면 platform+user_id 로 최신 대화를 찾습니다.
-        platform: line | x (conversation_id 없을 때).
+        platform: line | x | kakao_biz (conversation_id 없을 때).
         user_id: 상대방 플랫폼 사용자 ID (conversation_id 없을 때).
         limit: 최근 메시지 최대 개수(기본 100).
     """
@@ -242,10 +298,10 @@ def configure_persona(
     delay_preview 에 계산된 지연이 반영됩니다.
 
     Args:
-        persona_id: default(기본) | line | x | 사용자 지정 ID.
+        persona_id: default(기본) | line | x | kakao_biz | 사용자 지정 ID.
         name: 도우미 이름.
         tone: 말투 설명 문장(직접 지정).
-        tone_preset: charming(기본, 꼬시는 말투) | friendly(정중한 상담 말투) | my_style(내 말투 복제).
+        tone_preset: charming(기본, 꼬시는 말투·적극 세일즈 클로징) | sales(charming 과 같은 동작) | friendly(친근한 일상 응대) | clinic(🏥 병원·클리닉 예약) | shop(💇 샵·매장 예약) | flirt(💘 바람둥이/연애·썸) | my_style(내 말투 복제). list_concept_presets 로 각 프리셋의 프롬프트·캘린더 템플릿·시나리오를 확인하세요.
         system_prompt: LLM 시스템 지침(기본 프롬프트).
         banned_words: 금칙어 목록 또는 쉼표 문자열(포함 시 마스킹 + 에스컬레이션).
         fallback_reply: FAQ 미매칭 시 폴백 문구.
@@ -345,7 +401,7 @@ def simulate_reply(
     루프 가드(쿨다운·연속 상한·일일 상한)까지 미리 판정합니다.
 
     Args:
-        platform: line(기본) | x.
+        platform: line(기본) | x | kakao_biz.
         text: 상대가 보낸 메시지.
         conversation_id: 특정 대화 문맥으로 시뮬레이션(선택).
         user_id: 유저 일일 상한 확인용 ID(선택).
@@ -372,7 +428,8 @@ def process_incoming_event(event_json: Any, delay_override: Optional[float] = No
 
     입력 예: {platform:"line", event_id:"evt-1", event_type:"message", user_id:"U123",
     text:"운영시간이 언제인가요?", reply_token:"..."} · LINE 웹훅 원문({"events":[...]}) ·
-    X 샘플({"mentions":[...], "dms":[...]}) · 정규화 이벤트 목록.
+    X 샘플({"mentions":[...], "dms":[...]}) · 카카오 오픈빌더 스킬 원문({"userRequest":{...}}) · 정규화 이벤트 목록
+    (platform:"kakao_biz" 는 reply_via:"skill" 이면 스킬 응답, 아니면 딜러사 아웃바운드로 발송).
 
     결과: action(replied/dry_run/escalated/skipped/ignored/blocked/appointment_confirmed/appointment_declined),
     reply(text·source·status·scheduled_delay_s·delay·reply_speed), escalation, guard, delay_s ...
@@ -390,7 +447,7 @@ def list_escalations(status: str = "open", platform: str = "all", limit: int = 5
 
     Args:
         status: open(기본) | resolved | all.
-        platform: all(기본) | line | x.
+        platform: all(기본) | line | x | kakao_biz.
         limit: 최대 개수(기본 50).
     """
     return _run(_db_call, engine.list_escalations, status=status, platform=platform, limit=limit)
@@ -460,7 +517,7 @@ def set_appointment_goal(
 
     Args:
         conversation_id: 대상 대화 ID (또는 platform+user_id 로 지정).
-        platform: line | x (user_id 와 함께).
+        platform: line | x | kakao_biz (user_id 와 함께).
         user_id: 상대방 사용자 ID (대화가 없으면 새로 만듭니다).
         title: 약속 제목(예: "카페 미팅", "매장 방문 상담").
         date: 원하는 날짜 YYYY-MM-DD (필수).
@@ -550,7 +607,7 @@ def list_appointments(status: str = "all", conversation_id: Optional[str] = None
     Args:
         status: all(기본) | proposed | confirmed | cancelled | completed.
         conversation_id: 특정 대화의 약속만.
-        platform: all(기본) | line | x.
+        platform: all(기본) | line | x | kakao_biz.
         limit: 최대 개수(기본 50).
     """
     return _run(_db_call, engine.list_appointments, status=status, conversation_id=conversation_id, platform=platform, limit=limit)
@@ -610,6 +667,8 @@ REQUIRED_TOOLS = [
 ]
 EXTRA_TOOLS = [
     "get_talkbridge_status",
+    "get_channel_status",
+    "list_concept_presets",
     "set_appointment_goal",
     "finalize_appointment",
     "list_appointments",
@@ -633,20 +692,24 @@ def _list_tool_names() -> list[str]:
 def _delay_sanity(settings: config.Settings, speed: dict[str, Any]) -> dict[str, bool]:
     x = speed.get("x") or {}
     line = speed.get("line") or {}
+    kakao = speed.get("kakao_biz") or {}
     return {
         "x_bounds": 0 <= float(x.get("min_s", -1)) < float(x.get("max_s", -1)),
         "line_bounds": 0 <= float(line.get("min_s", -1)) < float(line.get("max_s", -1)),
+        "kakao_bounds": 0 <= float(kakao.get("min_s", -1)) < float(kakao.get("max_s", -1)),
         "line_safe_max_positive": settings.line_reply_token_safe_max_s > 0,
         "typing_cps_positive": settings.typing_cps > 0,
     }
 
 
 def _sample_sanity(conn: Any, settings: config.Settings) -> dict[str, Any]:
-    from .adapters import line as line_adapter, x as x_adapter
+    from . import persona as persona_mod
+    from .adapters import kakao as kakao_adapter, line as line_adapter, x as x_adapter
 
     payload = json.loads(config.SAMPLE_EVENTS_PATH.read_text(encoding="utf-8"))
     line_events = line_adapter.parse_webhook(payload.get("line") or {}, is_sample=True)
     x_events = x_adapter.parse_webhook(payload.get("x") or {}, is_sample=True, bot_user_id=settings.x_bot_user_id)
+    kakao_events = kakao_adapter.parse_webhook(payload.get("kakao_biz") or {}, is_sample=True)
     faq_rules = db.list_faq_rules_db(conn)
     personas = db.list_personas(conn)
     convs = db.list_conversations(conn, limit=200)
@@ -663,8 +726,12 @@ def _sample_sanity(conn: Any, settings: config.Settings) -> dict[str, Any]:
         "sample_events_flag": bool(line_events and x_events and line_events[0].get("is_sample") and x_events[0].get("is_sample")),
         "delay_x_bounds": delay_checks["x_bounds"],
         "delay_line_bounds": delay_checks["line_bounds"],
+        "delay_kakao_bounds": delay_checks["kakao_bounds"],
         "delay_line_safe_max": delay_checks["line_safe_max_positive"],
         "delay_typing_cps": delay_checks["typing_cps_positive"],
+        "sample_kakao_events": len(kakao_events) >= 1 and bool(kakao_events[0].get("reply_via") == "skill"),
+        "concept_presets": len(persona_mod.TONE_PRESETS) >= 7,
+        "kakao_providers": set(config.KAKAO_PROVIDERS) == {"solapi", "nhn", "bizmsg", "generic"},
     }
     if sample_seed_on:
         checks["sample_conversations"] = len(sample_convs) >= 3
@@ -676,6 +743,7 @@ def _sample_sanity(conn: Any, settings: config.Settings) -> dict[str, Any]:
         "checks": checks,
         "sample_line_events": len(line_events),
         "sample_x_events": len(x_events),
+        "sample_kakao_events": len(kakao_events),
         "faq_rules": len(faq_rules),
         "personas": len(personas),
         "sample_conversations": len(sample_convs),
@@ -713,6 +781,7 @@ def _check(remote_config: dict[str, Any] | None = None) -> int:
             mode_info = engine.auto_reply_mode_info(conn, settings)
             line_gate = engine._send_gate_reasons(conn, settings, "line")
             x_gate = engine._send_gate_reasons(conn, settings, "x")
+            kakao_gate = engine._send_gate_reasons(conn, settings, "kakao_biz")
             spent = db.cost_spent_on_day(conn, "x")
         payload.update(
             {
@@ -728,6 +797,7 @@ def _check(remote_config: dict[str, Any] | None = None) -> int:
                     "checks": sanity["checks"],
                     "sample_line_events": sanity["sample_line_events"],
                     "sample_x_events": sanity["sample_x_events"],
+                    "sample_kakao_events": sanity.get("sample_kakao_events", 0),
                     "sample_conversations": sanity["sample_conversations"],
                     "sample_messages": sanity["sample_messages"],
                     "faq_rules": sanity["faq_rules"],
@@ -740,6 +810,8 @@ def _check(remote_config: dict[str, Any] | None = None) -> int:
                     "x_delay_max_s": settings.x_delay_max_s,
                     "line_delay_min_s": settings.line_delay_min_s,
                     "line_delay_max_s": settings.line_delay_max_s,
+                    "kakao_delay_min_s": settings.kakao_delay_min_s,
+                    "kakao_delay_max_s": settings.kakao_delay_max_s,
                     "typing_cps": settings.typing_cps,
                     "line_reply_token_safe_max_s": settings.line_reply_token_safe_max_s,
                     "test_no_sleep": settings.test_no_sleep,
@@ -749,8 +821,10 @@ def _check(remote_config: dict[str, Any] | None = None) -> int:
                     "enable_live": settings.enable_live,
                     "line_live": len(line_gate) == 0,
                     "x_live": len(x_gate) == 0,
+                    "kakao_biz_live": len(kakao_gate) == 0,
                     "line_blocked_reasons": line_gate,
                     "x_blocked_reasons": x_gate,
+                    "kakao_biz_blocked_reasons": kakao_gate,
                 },
                 "x_budget": {"daily_budget_usd": settings.x_daily_budget_usd, "spent_today_usd": round(spent, 6)},
                 "kill_switch_reasons": kill,
@@ -795,7 +869,7 @@ def main(argv: list[str] | None = None) -> None:
         logger.info("Bearer 토큰 인증이 켜져 있습니다(TALKBRIDGE_AUTH_TOKEN). /healthz·/webhooks/* 는 인증 예외(웹훅은 서명 검증).")
     else:
         logger.warning("TALKBRIDGE_AUTH_TOKEN이 비어 있습니다 — 원격 서버가 인증 없이 열립니다. 공인 IP에 노출하기 전에 토큰을 설정하세요.")
-    logger.info("talkbridge-mcp %s %s 서버 시작: http://%s:%s%s (healthz=%s, webhooks=%s,%s)", __version__, cfg["transport"], cfg["host"], cfg["port"], cfg["endpoint"], cfg["healthz_path"], remote.LINE_WEBHOOK_PATH, remote.X_WEBHOOK_PATH)
+    logger.info("talkbridge-mcp %s %s 서버 시작: http://%s:%s%s (healthz=%s, webhooks=%s,%s,%s)", __version__, cfg["transport"], cfg["host"], cfg["port"], cfg["endpoint"], cfg["healthz_path"], remote.LINE_WEBHOOK_PATH, remote.X_WEBHOOK_PATH, remote.KAKAO_WEBHOOK_PATH)
     remote.serve_http(app, cfg["host"], cfg["port"])
 
 

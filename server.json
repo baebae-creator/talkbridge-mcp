@@ -1,14 +1,14 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.baebae-creator/talkbridge-mcp",
-  "title": "TalkBridge — Sales Conversation & Appointment MCP for X and LINE (판매자·영업자·컨설턴트용 자동 세일즈 대화 + 약속 성사 + 캘린더/리포트 MCP)",
-  "description": "TalkBridge is an MCP server for sellers, sales reps and consultants running lead conversations on X (Twitter) API v2 and LINE Messaging API: 24/7 auto-replies with a persona + FAQ rules + optional LLM (OpenAI/Gemini), a charming sales-closing tone preset ('charming', aggressive sales mode by default: on a first hesitation/decline it suggests alternative dates/places and keeps closing, while backing off politely on explicit opt-out or strong abuse), my-style cloning (learn_style_profile/clone_my_style extracts a style profile + few-shot examples from the user's own messages and injects them into the LLM prompt and template fallback), PII/banned-word masking, escalation queue (refund, dispute, payment error, abuse, PII, unanswered streak), loop/cooldown guards (unlimited by default, tighten via env), an X API daily cost cap (default $50, 0 = unlimited), kill switch, human-like random reply delay (platform min/max jitter + typing time, LINE replyToken-safe push fallback), appointment goals with acceptance detection and finalize, iCalendar (.ics) export + Google Calendar registration, and Markdown conversation summary reports (reports/{conversation_id}_{date}.md). Works fully offline with built-in sample conversations/events (is_sample: true); live sending requires TALKBRIDGE_ENABLE_LIVE=1. Not affiliated with LINE or X.",
-  "version": "0.1.0",
+  "title": "TalkBridge — Sales & Booking Conversation MCP for X, LINE and KakaoTalk Business (판매자·영업자·컨설턴트·병원·샵용 자동 Sales/예약 대화 + 약속 성사 + 캘린더/리포트 MCP)",
+  "description": "TalkBridge is an MCP server for sellers, sales reps, consultants, clinics and shops running lead conversations on X (Twitter) API v2, LINE Messaging API and KakaoTalk Business (Kakao i OpenBuilder skill server + official alimtalk/consulting-talk dealer API): 24/7 auto-replies with a persona + FAQ rules + optional LLM (OpenAI/Gemini), real-world concept presets (charming/sales aggressive sales closing, friendly everyday CS, clinic hospital/clinic booking with first-visit/revisit intake, shop hair/nail/skin/pilates booking with no-show notice, flirt playful dating talk — each with system prompt, recommended calendar title/place templates and simulator scenario examples), my-style cloning (learn_style_profile/clone_my_style extracts a style profile + few-shot examples from the user's own messages and injects them into the LLM prompt and template fallback), PII/banned-word masking, escalation queue (refund, dispute, payment error, abuse, PII, unanswered streak), loop/cooldown guards (unlimited by default, tighten via env), an X API daily cost cap (default $50, 0 = unlimited), kill switch, human-like random reply delay, appointment goals with acceptance detection and finalize, iCalendar (.ics) export + Google Calendar registration, and Markdown conversation summary reports. KakaoTalk Business inbound uses the OpenBuilder skill webhook (POST /webhook/kakao, skill response v2.0 with simpleText + quickReplies) and outbound uses a selectable dealer API (Solapi / NHN Cloud / Bizmsg / generic REST), dry-run by default. Personal KakaoTalk accounts cannot be connected — businesses only. Works fully offline with built-in sample conversations/events (is_sample: true); live sending requires TALKBRIDGE_ENABLE_LIVE=1. Not affiliated with LINE, X or Kakao.",
+  "version": "0.2.0",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "talkbridge-mcp",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"
@@ -20,7 +20,10 @@
           "isRequired": false,
           "isSecret": false,
           "default": "0",
-          "choices": ["0", "1"],
+          "choices": [
+            "0",
+            "1"
+          ],
           "placeholder": "0"
         },
         {
@@ -29,7 +32,10 @@
           "isRequired": false,
           "isSecret": false,
           "default": "1",
-          "choices": ["0", "1"],
+          "choices": [
+            "0",
+            "1"
+          ],
           "placeholder": "1"
         },
         {
@@ -38,7 +44,10 @@
           "isRequired": false,
           "isSecret": false,
           "default": "0",
-          "choices": ["0", "1"],
+          "choices": [
+            "0",
+            "1"
+          ],
           "placeholder": "0"
         },
         {
@@ -143,7 +152,12 @@
           "isRequired": false,
           "isSecret": false,
           "default": "auto",
-          "choices": ["auto", "openai", "gemini", "off"],
+          "choices": [
+            "auto",
+            "openai",
+            "gemini",
+            "off"
+          ],
           "placeholder": "auto"
         },
         {
@@ -183,6 +197,90 @@
           "description": "Bearer token for remote HTTP transports (streamable-http/sse). /healthz and /webhooks/* are exempt.",
           "isRequired": false,
           "isSecret": true
+        },
+        {
+          "name": "TALKBRIDGE_KAKAO_BOT_ID",
+          "description": "Kakao i OpenBuilder bot id (skill server identification). With TALKBRIDGE_ENABLE_LIVE=1, inbound /webhook/kakao skill replies are delivered as the skill response itself — no dealer credentials needed.",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "TALKBRIDGE_KAKAO_CHANNEL_ID",
+          "description": "KakaoTalk Business channel id / pfId (optional).",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "TALKBRIDGE_KAKAO_PROVIDER",
+          "description": "Outbound alimtalk/consulting-talk dealer API preset: solapi | nhn | bizmsg | generic. Empty = skill replies only (no dealer outbound).",
+          "isRequired": false,
+          "isSecret": false,
+          "choices": [
+            "solapi",
+            "nhn",
+            "bizmsg",
+            "generic"
+          ],
+          "default": "",
+          "placeholder": "solapi"
+        },
+        {
+          "name": "TALKBRIDGE_KAKAO_API_KEY",
+          "description": "Dealer API key (Solapi apiKey / NHN appKey / Bizmsg API key / generic Bearer token).",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "TALKBRIDGE_KAKAO_API_SECRET",
+          "description": "Dealer API secret (Solapi apiSecret / NHN secret key / generic X-Api-Secret).",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "TALKBRIDGE_KAKAO_SENDER_KEY",
+          "description": "Kakao sender profile key (pfId / senderKey) issued by the dealer for your KakaoTalk Business channel.",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "TALKBRIDGE_KAKAO_SENDER_PHONE",
+          "description": "Registered sender phone number for NHN/Bizmsg/Solapi outbound.",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "TALKBRIDGE_KAKAO_TEMPLATE_CODE",
+          "description": "Kakao alimtalk template code (optional; without it Solapi falls back to LMS text).",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "TALKBRIDGE_KAKAO_BASE_URL",
+          "description": "Override the dealer API base URL (required for provider=generic, e.g. https://alimtalk.my-proxy.example).",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "TALKBRIDGE_KAKAO_WEBHOOK_SECRET",
+          "description": "Optional shared secret: POST /webhook/kakao must then carry header X-TalkBridge-Secret with this value.",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "TALKBRIDGE_KAKAO_DELAY_MIN_S",
+          "description": "Minimum computed reply delay for kakao_biz in seconds (OpenBuilder skills must answer within 5s; skill responses are returned immediately).",
+          "isRequired": false,
+          "isSecret": false,
+          "default": "0.5",
+          "placeholder": "0.5"
+        },
+        {
+          "name": "TALKBRIDGE_KAKAO_DELAY_MAX_S",
+          "description": "Maximum computed reply delay for kakao_biz in seconds.",
+          "isRequired": false,
+          "isSecret": false,
+          "default": "2.5",
+          "placeholder": "2.5"
         }
       ]
     }
@@ -198,7 +296,14 @@
       "license": "MIT",
       "openSource": true,
       "language": "python",
-      "categories": ["sales", "customer-support", "messaging", "scheduling", "automation"],
+      "categories": [
+        "sales",
+        "customer-support",
+        "messaging",
+        "scheduling",
+        "automation",
+        "kakaotalk"
+      ],
       "tags": [
         "line-messaging-api",
         "x-api",
@@ -219,7 +324,16 @@
         "google-calendar",
         "conversation-summary",
         "mcp-server",
-        "for-sellers"
+        "for-sellers",
+        "kakaotalk-business",
+        "openbuilder-skill",
+        "alimtalk",
+        "kakao-dealer",
+        "concept-presets",
+        "clinic-booking",
+        "shop-booking",
+        "flirt-tone",
+        "hospital-booking"
       ]
     }
   }

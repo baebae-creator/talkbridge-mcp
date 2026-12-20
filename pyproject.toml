@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "talkbridge-mcp"
-version = "0.1.0"
-description = "TalkBridge — 24/7 auto-reply engine for LINE Messaging API and X (Twitter) API v2 as an MCP server: aggressive-sales persona + FAQ + optional LLM, my-style cloning (style profile + few-shot from your own messages), PII/banned-word masking, escalation queue, loop & cooldown guards (unlimited by default, configurable), X daily cost cap (default $50, 0=unlimited), kill switch, human-like random reply delay, appointment booking goals, iCalendar/.ics + Google Calendar export and conversation summary reports (LINE·X 24시간 자동 대화 + 적극 세일즈 클로징 + 내 말투 복제 + 약속 잡기 + 캘린더 정리 + 대화 요약 보고서 MCP)"
+version = "0.2.0"
+description = "TalkBridge — 24/7 auto-reply engine for LINE Messaging API, X (Twitter) API v2 and KakaoTalk Business (Kakao i OpenBuilder skill server + alimtalk dealer API) as an MCP server: sales/booking concept presets (charming/sales, friendly, clinic, shop, flirt) + FAQ + optional LLM, my-style cloning, PII/banned-word masking, escalation queue, loop & cooldown guards, X daily cost cap, kill switch, human-like random reply delay, appointment booking goals, iCalendar/.ics + Google Calendar export and conversation summary reports (LINE·X·카카오톡 비즈니스 24시간 자동 대화 + 실전 컨셉 프리셋[병원·샵·연애·세일즈·친근 응대] + 내 말투 복제 + 약속 잡기 + 캘린더 정리 + 대화 요약 보고서 MCP)"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
@@ -13,6 +13,9 @@ authors = [{ name = "BAE", url = "https://github.com/baebae-creator" }]
 keywords = [
   "mcp",
   "line-messaging-api",
+  "kakaotalk-business",
+  "openbuilder-skill",
+  "alimtalk",
   "x-api",
   "twitter-api",
   "auto-reply",
@@ -29,6 +32,9 @@ keywords = [
   "ics",
   "google-calendar",
   "conversation-summary",
+  "concept-presets",
+  "clinic-booking",
+  "shop-booking",
 ]
 dependencies = [
   "mcp>=1.9",

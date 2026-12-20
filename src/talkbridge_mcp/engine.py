@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 
 from . import __version__, calendar as calendar_mod
 from . import config, db, delay as delay_mod, guard as guard_mod, persona as persona_mod, report as report_mod, style as style_mod
-from .adapters import base, line as line_adapter, x as x_adapter
+from .adapters import base, kakao as kakao_adapter, line as line_adapter, x as x_adapter
 from .util import (
     KST,
     new_id,
@@ -33,7 +33,7 @@ from .util import (
     truncate,
 )
 
-_PLATFORM_MAX_CHARS = {"line": config.LINE_MAX_TEXT_CHARS, "x": config.X_MAX_TWEET_CHARS}
+_PLATFORM_MAX_CHARS = {"line": config.LINE_MAX_TEXT_CHARS, "x": config.X_MAX_TWEET_CHARS, "kakao_biz": config.KAKAO_MAX_TEXT_CHARS}
 
 
 # ===========================================================================
@@ -53,6 +53,8 @@ def conversation_key_for_event(ev: dict[str, Any]) -> str:
         if event_type == "dm":
             return f"x:dm:{uid}"
         return f"x:mention:{ev.get('thread_id') or ev.get('tweet_id') or uid}"
+    if platform == "kakao_biz":
+        return f"kakao_biz:{ev.get('thread_id') or uid}"
     return f"{platform}:{ev.get('thread_id') or uid}"
 
 
@@ -84,6 +86,7 @@ def normalize_event(raw: Any, settings: Any = None) -> dict[str, Any]:
             "is_text": bool(data.get("is_text", True)),
             "is_sample": bool(data.get("is_sample", False)),
             "persona_id": data.get("persona_id"),
+            "reply_via": str(data.get("reply_via") or ""),
             "raw": {},
         }
     if platform in config.PLATFORMS and any(k in data for k in ("event_id", "event_type", "type")) and "source" not in data:
@@ -108,8 +111,17 @@ def normalize_event(raw: Any, settings: Any = None) -> dict[str, Any]:
             "is_text": bool(data.get("is_text", True)),
             "is_sample": bool(data.get("is_sample", False)),
             "persona_id": data.get("persona_id"),
+            "reply_via": str(data.get("reply_via") or ""),
             "raw": data.get("raw") or {},
         }
+    if "userRequest" in data:
+        # 카카오 i 오픈빌더 스킬 요청 원문
+        evs = kakao_adapter.parse_webhook(data, is_sample=bool(data.get("is_sample")))
+        if evs:
+            ev = evs[0]
+            if data.get("user_name"):
+                ev["user_name"] = str(data["user_name"])
+            return ev
     if "source" in data and ("type" in data or "replyToken" in data):
         evs = line_adapter.parse_webhook({"events": [data]}, is_sample=bool(data.get("is_sample")))
         if evs:
@@ -143,7 +155,28 @@ def normalize_event(raw: Any, settings: Any = None) -> dict[str, Any]:
             "persona_id": data.get("persona_id"),
             "raw": {},
         }
-    raise ValueError("이벤트 형식을 해석할 수 없습니다 — platform/event_type/text/user_id 필드 또는 LINE·X 원본 이벤트가 필요합니다.")
+    if "text" in data and platform == "kakao_biz":
+        return {
+            "platform": "kakao_biz",
+            "event_id": str(data.get("event_id") or ""),
+            "event_type": "message",
+            "user_id": str(data.get("user_id") or ""),
+            "user_name": str(data.get("user_name") or ""),
+            "thread_id": str(data.get("thread_id") or data.get("user_id") or ""),
+            "push_to": str(data.get("push_to") or data.get("user_id") or ""),
+            "text": str(data.get("text") or ""),
+            "message_id": "",
+            "reply_token": "",
+            "tweet_id": "",
+            "timestamp": str(data.get("timestamp") or ""),
+            "is_self": bool(data.get("is_self", False)),
+            "is_text": True,
+            "is_sample": bool(data.get("is_sample", False)),
+            "persona_id": data.get("persona_id"),
+            "reply_via": str(data.get("reply_via") or ""),
+            "raw": {},
+        }
+    raise ValueError("이벤트 형식을 해석할 수 없습니다 — platform/event_type/text/user_id 필드 또는 LINE·X·카카오 오픈빌더 원본 이벤트가 필요합니다.")
 
 
 def _event_view(ev: dict[str, Any], masked_text: str | None = None) -> dict[str, Any]:
@@ -193,6 +226,11 @@ def _send_gate_reasons(conn: Any, settings: Any, platform: str) -> list[str]:
         reasons.append("LINE 자격증명 미설정 (TALKBRIDGE_LINE_CHANNEL_ACCESS_TOKEN)")
     if platform == "x" and not settings.x_configured():
         reasons.append("X API 자격증명 미설정 (TALKBRIDGE_X_BEARER_TOKEN 또는 OAuth 1.0a 4종)")
+    if platform == "kakao_biz" and not settings.kakao_configured():
+        reasons.append(
+            "카카오 비즈니스 자격증명 미설정 (TALKBRIDGE_KAKAO_BOT_ID·CHANNEL_ID 또는 "
+            "TALKBRIDGE_KAKAO_PROVIDER·API_KEY·SENDER_KEY)"
+        )
     seen: list[str] = []
     for r in reasons:
         if r and r not in seen:
@@ -340,6 +378,20 @@ def _attempt_send(
                         timeout=settings.http_timeout,
                     )
                     channel = "line_push" if res.get("channel") == "push" else "line_reply"
+                    status = "auto_replied" if role == "assistant" else "sent"
+                    action = "replied"
+                elif platform == "kakao_biz":
+                    conv_meta = conv.get("meta") or {}
+                    if ev.get("reply_via") == "skill":
+                        # 오픈빌더 스킬 응답 본문 자체가 사용자에게 가는 답장 — 딜러사 API 호출 없음
+                        channel = "kakao_skill"
+                    else:
+                        # 아웃바운드(상담톡·알림톡) — 딜러사 API로 발송
+                        to = str(ev.get("push_to") or ev.get("user_id") or conv.get("user_id") or "")
+                        template_code = str(conv_meta.get("kakao_template_code") or "")
+                        res = kakao_adapter.send(settings, to, reply_text, template_code=template_code, timeout=settings.http_timeout)
+                        channel = str(res.get("channel") or "kakao_outbound")
+                        external_id = str(res.get("external_id") or "") or None
                     status = "auto_replied" if role == "assistant" else "sent"
                     action = "replied"
                 else:
@@ -669,7 +721,7 @@ def process_incoming_event(
             return out
         if acc.get("negative"):
             pre_trigger_types = [t["type"] for t in sanitized["triggers"]]
-            charming = str(persona.get("tone_preset") or "").lower() == "charming"
+            pushy = persona_mod.should_push_on_decline(persona)
             followups_done = int((proposed.get("meta") or {}).get("decline_followups") or 0)
             if pre_trigger_types:
                 # 욕설·환불·분쟁·결제오류·개인정보 등 에스컬레이션 트리거가 함께 있으면 밀당하지 않고
@@ -684,8 +736,9 @@ def process_incoming_event(
                 db.update_conversation(conn, conv_id, meta={"opted_out_at": now_iso()})
                 out = {**common, "action": "appointment_declined", "reason": "appointment_goal_opted_out", "acceptance": acc, "guard": guard_view}
                 return _merge_send(out, send)
-            elif charming and followups_done < config.MAX_DECLINE_FOLLOWUPS:
-                # charming 적극 세일즈 — 첫 망설임/거절에는 바로 끝내지 않고 대안 날짜·장소를 제시하며 밀당·클로징.
+            elif pushy and followups_done < config.MAX_DECLINE_FOLLOWUPS:
+                # 적극 클로징 프리셋(charming·sales·flirt·my_style) — 첫 망설임/거절에는 바로 끝내지 않고
+                # 대안 날짜·장소를 제시하며 밀당·클로징. clinic·shop·friendly 는 정중히 물러난다.
                 followup = guard_mod.sanitize_outbound(persona_mod.decline_followup_text(persona, proposed), persona, _max_chars(platform))
                 d = delay_mod.compute_reply_delay(platform, followup, settings, persona=persona, override=delay_override)
                 send = _attempt_send(conn, settings, ev=ev, conv=conv, persona=persona, reply_text=followup, delay_info=d, source="appointment_declined_followup", in_msg_id=in_msg_id)
@@ -704,7 +757,7 @@ def process_incoming_event(
                 decline = guard_mod.sanitize_outbound(persona_mod.decline_reply_text(persona), persona, _max_chars(platform))
                 d = delay_mod.compute_reply_delay(platform, decline, settings, persona=persona, override=delay_override)
                 send = _attempt_send(conn, settings, ev=ev, conv=conv, persona=persona, reply_text=decline, delay_info=d, source="appointment_declined", in_msg_id=in_msg_id)
-                db.update_appointment(conn, proposed["appointment_id"], meta={"last_decline": "soft_after_followup" if charming else "soft", "last_decline_at": now_iso()})
+                db.update_appointment(conn, proposed["appointment_id"], meta={"last_decline": "soft_after_followup" if pushy else "soft", "last_decline_at": now_iso()})
                 out = {**common, "action": "appointment_declined", "reason": "appointment_goal_declined", "acceptance": acc, "guard": guard_view}
                 return _merge_send(out, send)
 
@@ -940,10 +993,12 @@ def process_event_input(conn: Any, settings: Any, payload: Any, *, delay_overrid
             events = line_adapter.parse_webhook(data, is_sample=bool(data.get("is_sample")))
         elif any(k in data for k in ("mentions", "dms", "tweet_create_events", "direct_message_events")):
             events = x_adapter.parse_webhook(data, is_sample=bool(data.get("is_sample")), bot_user_id=getattr(settings, "x_bot_user_id", ""))
+        elif "userRequest" in data:
+            events = kakao_adapter.parse_webhook(data, is_sample=bool(data.get("is_sample")))
         elif "source" in data:
             events = [normalize_event(data, settings)]
         else:
-            raise ValueError("이벤트 형식을 해석할 수 없습니다 — LINE 웹훅(events) · X(mentions/dms) · 정규화 이벤트(platform 포함) 중 하나가 필요합니다.")
+            raise ValueError("이벤트 형식을 해석할 수 없습니다 — LINE 웹훅(events) · X(mentions/dms) · 카카오 오픈빌더 스킬(userRequest) · 정규화 이벤트(platform 포함) 중 하나가 필요합니다.")
     else:
         raise ValueError("event_json 은 객체 또는 목록이어야 합니다.")
     results = [process_incoming_event(conn, settings, ev, delay_override=delay_override, source="mcp") for ev in events]
@@ -1010,7 +1065,12 @@ def set_appointment_goal(
             return {"ok": False, "error": "InvalidPlatform", "message": f"platform 은 {config.PLATFORMS} 중 하나여야 합니다."}
         conv = db.find_latest_conversation_by_user(conn, p, str(user_id))
         if conv is None:
-            cid = f"line:{user_id}" if p == "line" else f"x:dm:{user_id}"
+            if p == "line":
+                cid = f"line:{user_id}"
+            elif p == "kakao_biz":
+                cid = f"kakao_biz:{user_id}"
+            else:
+                cid = f"x:dm:{user_id}"
             conv = db.create_conversation(conn, cid, p, user_id=str(user_id), thread_id=str(user_id), persona_id="default")
             created_conv = True
     else:
@@ -1043,6 +1103,11 @@ def set_appointment_goal(
     start_iso, end_iso = _build_start_end(d, ts, te, duration_minutes, tz_name)
     conv_id = conv["conversation_id"]
     existing = db.get_proposed_appointment(conn, conv_id)
+    # 제목을 비워 두면 현재 컨셉 프리셋의 추천 캘린더 제목 템플릿으로 채운다 (예: 🏥 김민수 진료 예약)
+    goal_persona = persona_mod.resolve_persona(conn, conv["platform"], conv.get("persona_id") if conv.get("persona_id") != "default" else None)
+    recommended = persona_mod.recommended_calendar(goal_persona, user_name=conv.get("user_name") or "", place=location or "")
+    if not str(title or "").strip():
+        title = (existing or {}).get("title") or recommended.get("suggested_title") or "약속"
     meta = {
         "desired_date": str(d),
         "time_start": f"{ts[0]:02d}:{ts[1]:02d}",
@@ -1110,6 +1175,7 @@ def set_appointment_goal(
             "sample_decline_phrases": guard_mod.NEGATIVE_PHRASES[:5],
         },
         "reply_speed": reply_speed_report(conn, settings),
+        "recommended_calendar": recommended,
         "note": "상대가 수락하면(예: '좋아요', '그때 뵐게요') 자동 감지로 confirmed 확정 + .ics/캘린더 등록 + 확정 안내 답장이 진행됩니다. finalize_appointment 로 직접 확정할 수도 있습니다.",
     }
 
@@ -1726,8 +1792,12 @@ def configure_persona(
         },
         "tone_preset_info": {
             "preset_id": preset["preset_id"],
+            "emoji": preset.get("emoji") or "",
+            "ko": preset.get("ko") or "",
             "label": preset["label"],
+            "tagline": preset.get("tagline") or "",
             "summary": preset["summary"],
+            "push_on_decline": bool(preset.get("push_on_decline")),
             "decline_reply": preset.get("decline_reply"),
             "decline_followup": preset.get("decline_followup"),
             "appointment_confirmation": preset.get("appointment_confirmation"),
@@ -1735,7 +1805,12 @@ def configure_persona(
             "faq_suffix_options": preset.get("faq_suffix_options") or [],
             "system_prompt_suffix": preset.get("system_prompt_suffix"),
             "safety_note": preset.get("safety_note"),
+            "calendar_title_template": preset.get("calendar_title_template"),
+            "calendar_location_template": preset.get("calendar_location_template"),
+            "calendar_place_hint": preset.get("calendar_place_hint"),
+            "scenario_examples": list(preset.get("scenario_examples") or []),
         },
+        "recommended_calendar": persona_mod.recommended_calendar(saved),
         "reply_speed": speed,
         "sample_delay_s": {p: preview[p]["sample_delay_s"] for p in preview},
         "delay_preview": preview,
@@ -1961,12 +2036,12 @@ def simulate_reply(
         and acceptance.get("soft_decline")
         and not acceptance.get("opt_out")
         and not triggers
-        and str(persona.get("tone_preset") or "").lower() == "charming"
+        and persona_mod.should_push_on_decline(persona)
         and followups_done < config.MAX_DECLINE_FOLLOWUPS
     )
     if would_decline_followup:
         decision = "appointment_decline_followup"
-        reason = "첫 망설임·거절 → 대안 날짜·장소 제시하며 다시 클로징(charming 적극 세일즈)"
+        reason = f"첫 망설임·거절 → 대안 날짜·장소 제시하며 다시 클로징({persona.get('tone_preset') or 'charming'} 적극 클로징)"
         reply_text = guard_mod.sanitize_outbound(persona_mod.decline_followup_text(persona, proposed), persona, _max_chars(p))
         source = "appointment_declined_followup"
         escalation_triggers = []
@@ -2169,6 +2244,7 @@ def get_status(conn: Any, settings: Any) -> dict[str, Any]:
     budget = float(settings.x_daily_budget_usd)
     line_gate = _send_gate_reasons(conn, settings, "line")
     x_gate = _send_gate_reasons(conn, settings, "x")
+    kakao_gate = _send_gate_reasons(conn, settings, "kakao_biz")
     return {
         "ok": True,
         "server": config.APP_NAME,
@@ -2183,6 +2259,17 @@ def get_status(conn: Any, settings: Any) -> dict[str, Any]:
                 "bot_user_id_set": bool(settings.x_bot_user_id),
                 "auth_mode": settings.x_auth_mode,
                 "missing": settings.platform_missing("x"),
+            },
+            "kakao_biz": {
+                "configured": settings.kakao_configured(),
+                "skill_configured": settings.kakao_skill_configured(),
+                "outbound_configured": settings.kakao_outbound_configured(),
+                "provider": (settings.kakao_provider or None),
+                "bot_id_set": bool(settings.kakao_bot_id),
+                "channel_id_set": bool(settings.kakao_channel_id),
+                "webhook_secret_set": bool(settings.kakao_webhook_secret),
+                "webhook_path": "/webhook/kakao",
+                "missing": settings.platform_missing("kakao_biz"),
             },
         },
         "llm": {
@@ -2203,9 +2290,11 @@ def get_status(conn: Any, settings: Any) -> dict[str, Any]:
             "stop_file_active": settings.stop_file_active(),
             "line_live_ready": len(line_gate) == 0,
             "x_live_ready": len(x_gate) == 0,
+            "kakao_biz_live_ready": len(kakao_gate) == 0,
             "line_blocked_reasons": line_gate,
             "x_blocked_reasons": x_gate,
-            "dry_run": not (len(line_gate) == 0 or len(x_gate) == 0),
+            "kakao_biz_blocked_reasons": kakao_gate,
+            "dry_run": not (len(line_gate) == 0 or len(x_gate) == 0 or len(kakao_gate) == 0),
         },
         "x_budget": {
             "daily_budget_usd": budget,
@@ -2222,10 +2311,16 @@ def get_status(conn: Any, settings: Any) -> dict[str, Any]:
             "x_delay_max_s": settings.x_delay_max_s,
             "line_delay_min_s": settings.line_delay_min_s,
             "line_delay_max_s": settings.line_delay_max_s,
+            "kakao_delay_min_s": settings.kakao_delay_min_s,
+            "kakao_delay_max_s": settings.kakao_delay_max_s,
             "typing_cps": settings.typing_cps,
             "line_reply_token_safe_max_s": settings.line_reply_token_safe_max_s,
             "test_no_sleep": settings.test_no_sleep,
         },
+        "tone_presets": [
+            {"preset_id": p.get("preset_id"), "emoji": p.get("emoji"), "ko": p.get("ko"), "label": p.get("label")}
+            for p in persona_mod.concept_presets()
+        ],
         "guard_limits": {
             "max_consecutive_auto_replies": settings.max_consecutive_auto_replies,
             "max_auto_replies_per_user_per_day": settings.max_auto_replies_per_user_per_day,
@@ -2275,6 +2370,111 @@ def get_talkbridge_status(conn: Any, settings: Any, *, include_recent: bool = Tr
         except ValueError:
             out["last_worker_run"] = None
     return out
+
+
+def get_channel_status(conn: Any, settings: Any) -> dict[str, Any]:
+    """채널별 연결 상태 — LINE · X · 카카오톡 비즈니스(오픈빌더 스킬 + 상담톡/알림톡 딜러사) + 컨셉 프리셋 요약.
+
+    비밀 값(토큰·시크릿·API 키)은 노출하지 않고 설정 여부·누락 항목·웹훅 경로·실발송 가능 여부만 돌려준다.
+    """
+    kill = guard_mod.kill_switch_reasons(conn, settings)
+    mode_info = auto_reply_mode_info(conn, settings)
+
+    def _gate(platform: str) -> list[str]:
+        return _send_gate_reasons(conn, settings, platform)
+
+    line_gate = _gate("line")
+    x_gate = _gate("x")
+    kakao_gate = _gate("kakao_biz")
+    channels: dict[str, Any] = {
+        "line": {
+            "platform": "line",
+            "label": "LINE 공식계정 (Messaging API)",
+            "configured": settings.line_configured(),
+            "missing": settings.platform_missing("line"),
+            "webhook_path": "/webhooks/line",
+            "webhook_signature": "X-Line-Signature",
+            "live_ready": len(line_gate) == 0,
+            "blocked_reasons": line_gate,
+        },
+        "x": {
+            "platform": "x",
+            "label": "X (트위터) API v2",
+            "configured": settings.x_configured(),
+            "bearer_set": bool(settings.x_bearer_token),
+            "oauth1_configured": settings.x_oauth1_configured(),
+            "missing": settings.platform_missing("x"),
+            "webhook_path": "/webhooks/x",
+            "webhook_signature": "x-twitter-webhooks-signature",
+            "live_ready": len(x_gate) == 0,
+            "blocked_reasons": x_gate,
+        },
+        "kakao_biz": {
+            "platform": "kakao_biz",
+            "label": "카카오톡 비즈니스 (오픈빌더 스킬 서버 + 상담톡/알림톡 딜러사)",
+            "configured": settings.kakao_configured(),
+            "skill_configured": settings.kakao_skill_configured(),
+            "outbound_configured": settings.kakao_outbound_configured(),
+            "provider": settings.kakao_provider or None,
+            "providers_supported": list(config.KAKAO_PROVIDERS),
+            "bot_id_set": bool(settings.kakao_bot_id),
+            "channel_id_set": bool(settings.kakao_channel_id),
+            "sender_key_set": bool(settings.kakao_sender_key),
+            "webhook_secret_set": bool(settings.kakao_webhook_secret),
+            "missing": settings.platform_missing("kakao_biz"),
+            "webhook_path": "/webhook/kakao",
+            "webhook_alias": "/webhooks/kakao",
+            "skill_format": "kakaotalk.openbuilder.skill.v2.0 (simpleText + quickReplies)",
+            "skill_timeout_s": config.DEFAULT_KAKAO_SKILL_TIMEOUT_S,
+            "live_ready": len(kakao_gate) == 0,
+            "blocked_reasons": kakao_gate,
+            "notice": kakao_adapter.PRIVATE_KAKAO_NOTICE,
+            "note": "오픈빌더 스킬 요청(inbound)은 스킬 응답 본문이 곧 답장이고, 상담톡·알림톡 아웃바운드는 딜러사 API(Solapi/NHN/Bizmsg/범용 REST)로 발송합니다. 기본은 드라이런입니다.",
+        },
+    }
+    return {
+        "ok": True,
+        "server": config.APP_NAME,
+        "version": __version__,
+        "time": now_iso(),
+        "channels": channels,
+        "configured_platforms": settings.configured_platforms(),
+        "live_gate": {
+            "enable_live": settings.enable_live,
+            "offline": settings.offline,
+            "kill_switch_active": bool(kill),
+            "kill_switch_reasons": kill,
+            "auto_reply_mode": mode_info["mode"],
+            "dry_run": not (len(line_gate) == 0 or len(x_gate) == 0 or len(kakao_gate) == 0),
+            "note": "실발송·스킬 라이브 응답은 TALKBRIDGE_ENABLE_LIVE=1 + 킬 스위치 해제 + 자격증명이 있어야만 일어납니다.",
+        },
+        "tone_presets": [
+            {
+                "preset_id": p.get("preset_id"),
+                "emoji": p.get("emoji"),
+                "ko": p.get("ko"),
+                "label": p.get("label"),
+                "push_on_decline": p.get("push_on_decline"),
+                "calendar_title_template": p.get("calendar_title_template"),
+                "calendar_location_template": p.get("calendar_location_template"),
+                "scenario_examples": p.get("scenario_examples"),
+            }
+            for p in persona_mod.concept_presets()
+        ],
+        "default_tone_preset": persona_mod.DEFAULT_TONE_PRESET,
+    }
+
+
+def list_concept_presets(conn: Any = None, settings: Any = None) -> dict[str, Any]:
+    """실전 컨셉 프리셋 전체 — 시스템 프롬프트·추천 캘린더 일정 제목/장소 템플릿·시뮬레이터 시나리오 예시."""
+    presets = persona_mod.concept_presets()
+    return {
+        "ok": True,
+        "default_preset": persona_mod.DEFAULT_TONE_PRESET,
+        "count": len(presets),
+        "presets": presets,
+        "note": "configure_persona(tone_preset=...) 로 전환합니다. sales 는 charming 과 같은 동작이고, clinic·shop 은 거절 시 정중히 물러나며 charming·sales·flirt·my_style 은 한 번 더 대안을 제시합니다.",
+    }
 
 
 def summarize_conversation_report(conn: Any, settings: Any, conversation_id: str, *, use_llm: Optional[bool] = None) -> dict[str, Any]:

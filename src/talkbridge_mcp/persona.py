@@ -11,10 +11,18 @@
     부드럽게 대안 날짜·장소를 제시하며 밀당·클로징을 이어 간다(decline_followup).
     단, 명시적 수신거부·강한 욕설에는 매너 있게 물러난다(decline_reply). 과한 성적 암시는 금지하고
     개인정보를 요구하지 않는다.
-  - friendly: 정중하고 간결한 일반 상담(CS) 말투.
+  - sales: 적극 세일즈 클로징 — charming 과 같은 동작(영업·상담 약속을 따내는 영업자용 이름).
+  - friendly: 😊 친근한 일상 응대 — 정중하고 간결한 일반 상담(CS) 말투.
+  - clinic: 🏥 병원·클리닉 예약 — 진료과/원장님·가능 시간 안내, 초진/재진 확인, 증상·희망일 수집 후 예약 확정.
+  - shop: 💇 샵·매장 예약 — 헤어·네일·피부·필라테스 등 시술/코스 선택, 노쇼 방지 안내, 날짜·시간 예약 클로징.
+  - flirt: 💘 바람둥이 / 연애·썸 — 재치 있는 밀당, 상대 반응에 맞춘 텐션 조절, 자연스럽게 데이트 약속.
   - my_style: 내 말투 복제(Style Clone) — learn_style_profile 로 저장한 말투 지문(style_profile)과
     Few-shot 예시를 LLM 시스템 프롬프트에 주입하고, 템플릿 폴백에도 말투 지문을 반영한다.
     다른 톤 프리셋 위에 지문을 오버레이할 수도 있다(지문이 있으면 톤과 함께 적용).
+
+  각 프리셋은 시스템 프롬프트(system_prompt_suffix) · 추천 캘린더 일정 제목/장소 템플릿
+  (calendar_title_template · calendar_location_template · calendar_place_hint) ·
+  시뮬레이터 테스트 시나리오 예시(scenario_examples)를 함께 갖는다(list_concept_presets 참고).
 
 페르소나 해석: 채널별 persona_id 가 있으면('line' / 'x') 그 페르소나를, 없으면 'default' 를 씁니다.
 configure_persona(tone_preset="charming"|"friendly"|"my_style") 로 톤 프리셋을 바꾸면 greeting /
@@ -42,109 +50,305 @@ BASE_SYSTEM_PROMPT = (
     "환불·분쟁·결제 오류·법적 문제는 사람 상담으로 넘긴다. 확정되지 않은 사실을 단정하지 않는다."
 )
 
-TONE_PRESETS: dict[str, dict[str, Any]] = {
-    "charming": {
-        "preset_id": "charming",
-        "label": "charming — 꼬시는 말투(적극 세일즈 클로징)",
-        "summary": (
-            "판매자·영업자·컨설턴트가 고객에게 부담 없이 호감을 사고 자연스럽게 상담·방문·미팅 약속으로 "
-            "클로징하는 톤. 가벼운 칭찬·공감·장난스러운 질문으로 티키타카를 이어가다 일정·장소 제안으로 연결하고, "
-            "상대가 한 번 망설이거나 거절해도 바로 포기하지 않고 부드럽게 대안 날짜·장소를 제시하며 밀당·클로징을 이어 간다. "
-            "명시적 수신거부·강한 욕설에는 매너 있게 물러난다."
-        ),
-        "tone": (
-            "친근하고 위트 있으며 은근한 호감과 설렘을 주는 자연스러운 대화체(존댓말 기본). "
-            "가벼운 칭찬·공감·장난스러운 질문으로 티키타카를 이어가고, 타이밍을 봐서 상담·방문·미팅 일정과 장소를 "
-            "부담 없이 제안한다. 상대가 망설이거나 거절하면 바로 끝내지 말고 공감한 뒤 대안 날짜·시간·장소를 제시하며 "
-            "자연스럽게 밀당하고 클로징을 다시 시도한다. 명시적 수신거부·강한 욕설에는 즉시 물러나고, "
-            "과한 성적 표현·성적 암시는 하지 않는다."
-        ),
-        "greeting": (
-            "안녕하세요! 연락 주셔서 반가워요 😊 궁금한 거 편하게 던져 주세요 — "
-            "제가 귀찮을 정도로 꼼꼼하게 챙겨 드릴게요."
-        ),
-        "fallback_reply": (
-            "오, 질문 센스 좋으세요 😄 바로 답을 드리면 좋겠는데 한 번 더 확인해야 정확할 것 같아요. "
-            "제가 확인해서 제일 좋은 방법으로 알려드릴게요!"
-        ),
-        "escalation_ack": (
-            "이건 제가 대충 답하면 안 될 것 같아요 😅 담당 전문가가 직접 붙어서 가장 정확하게 도와드리게 "
-            "연결해 둘게요. 잠시만 기다려 주세요!"
-        ),
-        # 명시적 수신거부·강한 욕설, 또는 대안을 한 번 제시한 뒤 또 거절했을 때의 물러서기 문구
-        "decline_reply": (
-            "아, 알겠습니다! 그럼 여기서는 제가 더 조르지 않을게요 😊 "
-            "편하실 때 말씀 주시면 제가 맞춰서 다시 잡아 드릴게요."
-        ),
-        # 첫 망설임·거절 — 바로 끝내지 않고 대안 날짜·장소를 제시하며 다시 클로징
-        "decline_followup": (
-            "아, 그날은 어려우시군요 😊 그럼 {alt_dates} 중에 편하신 날 어때요? "
-            "장소도 편하신 곳으로 바꿔 드릴게요{place_hint}. "
-            "제가 좋은 자리로 준비해 둘게요, 어떤 날이 좋으세요? 😉"
-        ),
-        "appointment_confirmation": (
-            "약속 확정이에요! 🎉 {date} {time}, {location}에서 뵙기로 해요. "
-            "캘린더에 바로 정리해 뒀으니 그날 설레는 마음으로 기다릴게요 — 제가 먼저 도착해서 자리 잡고 있을게요!"
-        ),
-        "faq_prefix_options": [
-            "좋은 질문이에요! 😊 ",
-            "오, 그거 궁금하셨군요! ",
-            "센스 있는 질문이네요 ✨ ",
-        ],
-        "faq_suffix_options": [
-            "혹시 더 궁금한 점 있으시면 언제든 편하게 물어봐 주세요 🙂",
-            "이야기하다 보니 더 알려드리고 싶네요 — 필요하면 편하게 말씀 주세요!",
-            "원하시면 이어서 상담·방문 일정도 편하게 잡아 드릴게요 😉",
-        ],
-        "system_prompt_suffix": (
-            "[톤 지침 — charming 꼬시는 말투(적극 세일즈 클로징)] "
-            "1) 첫 문장에 가벼운 공감·칭찬·위트를 한 스푼 넣어 상대가 편하게 느끼게 한다. "
-            "2) 장난스러운 질문이나 가벼운 선택지를 던져 티키타카를 이어 간다. "
-            "3) 대화가 무르익으면 상담·방문·미팅 같은 다음 행동과 일정·장소를 부담 없이 제안한다. "
-            "4) 상대가 한 번 망설이거나 거절해도 바로 대화를 끝내지 말고, 공감한 뒤 대안 날짜·시간·장소를 제시하며 자연스럽게 밀당하고 클로징을 다시 시도한다. "
-            "5) 상대가 명시적 수신거부(연락하지 마, 관심 없어요 등)를 하거나 강한 욕설을 하면 즉시 사과하고 더 이상 조르지 않고 물러난다. "
-            "6) 과한 성적 표현·성적 암시는 하지 않고, 개인정보를 요구하지 않는다."
-        ),
-        "safety_note": "명시적 수신거부·강한 욕설에는 즉시 물러남. 과한 성적 표현·성적 암시 금지. 개인정보 요구 금지.",
-    },
-    "friendly": {
-        "preset_id": "friendly",
-        "label": "friendly — 정중하고 간결한 상담 말투",
-        "summary": "정중하고 간결한 일반 상담(CS) 말투. 감정적 장식 없이 사실 위주로 안내한다.",
-        "tone": "친근하고 정중한 존댓말, 이모지 최소화, 1~3문장으로 짧게",
-        "greeting": "안녕하세요! 궁금하신 점을 남겨 주시면 빠르게 도와드릴게요.",
-        "fallback_reply": "문의 감사합니다! 말씀해 주신 내용은 담당자가 확인 후 자세히 안내드리겠습니다. 조금만 기다려 주세요.",
-        "escalation_ack": "문의하신 내용은 담당자가 직접 확인한 뒤 안내드리겠습니다. 잠시만 기다려 주세요.",
-        "decline_reply": "아, 그 일정은 어려우시군요. 괜찮으실 때 편하게 말씀 주세요. 맞춰서 다시 잡아드리겠습니다.",
-        "appointment_confirmation": "{title} 약속이 확정되었습니다! {date} {time}, {location}에서 뵙겠습니다. 캘린더에 정리해 두었습니다.",
-        "faq_prefix_options": [],
-        "faq_suffix_options": [],
-        "system_prompt_suffix": "[톤 지침 — friendly 상담 말투] 정중하고 간결하게, 사실 위주로 안내한다. 과한 수식어는 쓰지 않는다.",
-        "safety_note": "정중한 상담 말투. 개인정보 요구 금지.",
-    },
-    "my_style": {
-        "preset_id": "my_style",
-        "label": "my_style — 내 말투 복제(Style Clone)",
-        "summary": (
-            "learn_style_profile 로 추출한 내 실제 문장의 말투 지문(종결어미·ㅋㅋ·이모지·추임새·길이)과 "
-            "Few-shot 예시를 그대로 따라 답한다. 지문이 있으면 다른 톤 위에 오버레이된다."
-        ),
-        "tone": "내 말투 지문(style_profile)을 따른다 — LLM 프롬프트에 지문+예시 주입, 템플릿 폴백에도 종결어미·ㅋㅋ·이모지·추임새 반영",
-        "greeting": "안녕하세요! 연락 주셔서 반가워요 — 궁금한 거 편하게 물어봐 주세요.",
-        "fallback_reply": "확인해 보고 제일 좋은 방법으로 알려드릴게요!",
-        "escalation_ack": "이건 담당자가 직접 확인해서 정확하게 안내드릴게요. 잠시만 기다려 주세요!",
-        "decline_reply": "아, 알겠습니다! 편하실 때 말씀 주시면 맞춰서 다시 잡아 드릴게요.",
-        "decline_followup": (
-            "아, 그날은 어려우시군요. 그럼 {alt_dates} 중에 편하신 날 어때요? "
-            "장소도 편하신 곳으로 바꿔 드릴게요{place_hint}. 어떤 날이 좋으세요?"
-        ),
-        "appointment_confirmation": "약속 확정! {date} {time}, {location}에서 뵐게요. 캘린더에 정리해 둘게요.",
-        "faq_prefix_options": [],
-        "faq_suffix_options": [],
-        "system_prompt_suffix": "[톤 지침 — my_style] 아래 말투 지문과 Few-shot 예시를 그대로 따라 답한다. 지문이 없으면 친근하고 자연스러운 대화체로 답한다.",
-        "safety_note": "명시적 수신거부·강한 욕설에는 즉시 물러남. 개인정보 요구 금지.",
-    },
+_CHARMING: dict[str, Any] = {
+    "preset_id": "charming",
+    "emoji": "💼",
+    "ko": "적극 세일즈 클로징",
+    "label": "charming — 꼬시는 말투(적극 세일즈 클로징)",
+    "tagline": "고객 호감을 사서 미팅·상담·계약 약속을 따내는 영업자용 클로징 톤",
+    "summary": (
+        "판매자·영업자·컨설턴트가 고객에게 부담 없이 호감을 사고 자연스럽게 상담·방문·미팅 약속으로 "
+        "클로징하는 톤. 가벼운 칭찬·공감·장난스러운 질문으로 티키타카를 이어가다 일정·장소 제안으로 연결하고, "
+        "상대가 한 번 망설이거나 거절해도 바로 포기하지 않고 부드럽게 대안 날짜·장소를 제시하며 밀당·클로징을 이어 간다. "
+        "명시적 수신거부·강한 욕설에는 매너 있게 물러난다."
+    ),
+    "tone": (
+        "친근하고 위트 있으며 은근한 호감과 설렘을 주는 자연스러운 대화체(존댓말 기본). "
+        "가벼운 칭찬·공감·장난스러운 질문으로 티키타카를 이어가고, 타이밍을 봐서 상담·방문·미팅 일정과 장소를 "
+        "부담 없이 제안한다. 상대가 망설이거나 거절하면 바로 끝내지 말고 공감한 뒤 대안 날짜·시간·장소를 제시하며 "
+        "자연스럽게 밀당하고 클로징을 다시 시도한다. 명시적 수신거부·강한 욕설에는 즉시 물러나고, "
+        "과한 성적 표현·성적 암시는 하지 않는다."
+    ),
+    "greeting": (
+        "안녕하세요! 연락 주셔서 반가워요 😊 궁금한 거 편하게 던져 주세요 — "
+        "제가 귀찮을 정도로 꼼꼼하게 챙겨 드릴게요."
+    ),
+    "fallback_reply": (
+        "오, 질문 센스 좋으세요 😄 바로 답을 드리면 좋겠는데 한 번 더 확인해야 정확할 것 같아요. "
+        "제가 확인해서 제일 좋은 방법으로 알려드릴게요!"
+    ),
+    "escalation_ack": (
+        "이건 제가 대충 답하면 안 될 것 같아요 😅 담당 전문가가 직접 붙어서 가장 정확하게 도와드리게 "
+        "연결해 둘게요. 잠시만 기다려 주세요!"
+    ),
+    "decline_reply": (
+        "아, 알겠습니다! 그럼 여기서는 제가 더 조르지 않을게요 😊 "
+        "편하실 때 말씀 주시면 제가 맞춰서 다시 잡아 드릴게요."
+    ),
+    "decline_followup": (
+        "아, 그날은 어려우시군요 😊 그럼 {alt_dates} 중에 편하신 날 어때요? "
+        "장소도 편하신 곳으로 바꿔 드릴게요{place_hint}. "
+        "제가 좋은 자리로 준비해 둘게요, 어떤 날이 좋으세요? 😉"
+    ),
+    "appointment_confirmation": (
+        "약속 확정이에요! 🎉 {date} {time}, {location}에서 뵙기로 해요. "
+        "캘린더에 바로 정리해 뒀으니 그날 설레는 마음으로 기다릴게요 — 제가 먼저 도착해서 자리 잡고 있을게요!"
+    ),
+    "faq_prefix_options": [
+        "좋은 질문이에요! 😊 ",
+        "오, 그거 궁금하셨군요! ",
+        "센스 있는 질문이네요 ✨ ",
+    ],
+    "faq_suffix_options": [
+        "혹시 더 궁금한 점 있으시면 언제든 편하게 물어봐 주세요 🙂",
+        "이야기하다 보니 더 알려드리고 싶네요 — 필요하면 편하게 말씀 주세요!",
+        "원하시면 이어서 상담·방문 일정도 편하게 잡아 드릴게요 😉",
+    ],
+    "system_prompt_suffix": (
+        "[톤 지침 — charming 꼬시는 말투(적극 세일즈 클로징)] "
+        "1) 첫 문장에 가벼운 공감·칭찬·위트를 한 스푼 넣어 상대가 편하게 느끼게 한다. "
+        "2) 장난스러운 질문이나 가벼운 선택지를 던져 티키타카를 이어 간다. "
+        "3) 대화가 무르익으면 상담·방문·미팅 같은 다음 행동과 일정·장소를 부담 없이 제안한다. "
+        "4) 상대가 한 번 망설이거나 거절해도 바로 대화를 끝내지 말고, 공감한 뒤 대안 날짜·시간·장소를 제시하며 자연스럽게 밀당하고 클로징을 다시 시도한다. "
+        "5) 상대가 명시적 수신거부(연락하지 마, 관심 없어요 등)를 하거나 강한 욕설을 하면 즉시 사과하고 더 이상 조르지 않고 물러난다. "
+        "6) 과한 성적 표현·성적 암시는 하지 않고, 개인정보를 요구하지 않는다."
+    ),
+    "safety_note": "명시적 수신거부·강한 욕설에는 즉시 물러남. 과한 성적 표현·성적 암시 금지. 개인정보 요구 금지.",
+    "push_on_decline": True,
+    "calendar_title_template": "💼 {name} 상담·미팅",
+    "calendar_location_template": "{place}",
+    "calendar_place_hint": "예: 고객사 미팅룸 / 근처 카페",
+    "scenario_examples": [
+        "안녕하세요, 서비스가 궁금해서요",
+        "가격이 얼마예요?",
+        "이번 주는 좀 바쁠 것 같아요",
+        "상담은 어떻게 받나요?",
+    ],
 }
+
+_FRIENDLY: dict[str, Any] = {
+    "preset_id": "friendly",
+    "emoji": "😊",
+    "ko": "친근한 일상 응대",
+    "label": "friendly — 😊 친근한 일상 응대",
+    "tagline": "부담 없이 편안한 톤",
+    "summary": "정중하고 간결한 일반 상담(CS) 말투. 감정적 장식 없이 사실 위주로 안내한다.",
+    "tone": "친근하고 정중한 존댓말, 이모지 최소화, 1~3문장으로 짧게",
+    "greeting": "안녕하세요! 궁금하신 점을 남겨 주시면 빠르게 도와드릴게요.",
+    "fallback_reply": "문의 감사합니다! 말씀해 주신 내용은 담당자가 확인 후 자세히 안내드리겠습니다. 조금만 기다려 주세요.",
+    "escalation_ack": "문의하신 내용은 담당자가 직접 확인한 뒤 안내드리겠습니다. 잠시만 기다려 주세요.",
+    "decline_reply": "아, 그 일정은 어려우시군요. 괜찮으실 때 편하게 말씀 주세요. 맞춰서 다시 잡아드리겠습니다.",
+    "appointment_confirmation": "{title} 약속이 확정되었습니다! {date} {time}, {location}에서 뵙겠습니다. 캘린더에 정리해 두었습니다.",
+    "faq_prefix_options": [],
+    "faq_suffix_options": [],
+    "system_prompt_suffix": "[톤 지침 — friendly 상담 말투] 정중하고 간결하게, 사실 위주로 안내한다. 과한 수식어는 쓰지 않는다.",
+    "safety_note": "정중한 상담 말투. 개인정보 요구 금지.",
+    "push_on_decline": False,
+    "calendar_title_template": "😊 {name} 약속",
+    "calendar_location_template": "{place}",
+    "calendar_place_hint": "예: 편한 카페",
+    "scenario_examples": [
+        "안녕하세요~ 뭐하고 계세요?",
+        "운영시간이 언제예요?",
+        "이번 주에 시간 되세요?",
+        "그냥 안부 궁금해서요!",
+    ],
+}
+
+_CLINIC: dict[str, Any] = {
+    "preset_id": "clinic",
+    "emoji": "🏥",
+    "ko": "병원·클리닉 예약",
+    "label": "clinic — 🏥 병원·클리닉 예약",
+    "tagline": "진료과·원장님·가능 시간 안내 → 초진/재진 확인 → 예약 확정",
+    "summary": (
+        "병원·의원·한의원·클리닉의 예약 데스크용 컨셉. 진료과와 원장님, 가능한 진료 시간을 안내하고 "
+        "초진/재진 여부와 주증상·희망일을 확인한 뒤 예약을 확정해 캘린더에 등록한다. "
+        "진단·처방은 단정하지 않고 의료진에게 넘기며, 응급 증상은 119·응급실을 안내한다."
+    ),
+    "tone": "정중하고 안심되는 병원·클리닉 데스크 말투(존댓말). 안내는 짧고 분명하게, 확인은 한 번에 하나씩.",
+    "greeting": "안녕하세요, 예약·상담 데스크입니다 😊 진료과와 증상, 편하신 날짜를 알려 주시면 예약 도와드릴게요.",
+    "fallback_reply": "문의 감사합니다. 정확한 예약 안내를 위해 진료과·증상·희망 날짜를 조금만 더 알려 주시겠어요?",
+    "escalation_ack": "이 부분은 의료진·담당자가 직접 확인해야 정확해요. 확인 후 바로 안내드리겠습니다.",
+    "decline_reply": "네, 알겠습니다. 그날은 어려우시군요. 편하실 때 다시 말씀 주시면 가능한 시간으로 맞춰 드릴게요.",
+    "appointment_confirmation": (
+        "{user_name}님, {title} 예약이 확정되었습니다. {date} {time}, {location}에서 뵙겠습니다. "
+        "초진이시면 신분증을 꼭 챙겨 주시고, 복용 중인 약이 있으면 말씀해 주세요. 캘린더에 정리해 두었습니다."
+    ),
+    "faq_prefix_options": ["네, 확인해 드릴게요. ", "문의 감사합니다. "],
+    "faq_suffix_options": ["더 궁금한 점 있으시면 편하게 물어보세요.", "예약까지 도와드릴 수 있어요."],
+    "system_prompt_suffix": (
+        "[톤 지침 — clinic 병원·클리닉 예약] "
+        "1) 진료과·담당 원장님·가능한 진료 시간을 먼저 안내한다. "
+        "2) 초진인지 재진인지, 주증상과 희망 날짜·시간대를 확인한다(한 번에 하나씩 묻는다). "
+        "3) 고객이 희망일을 말하면 가능한 시간을 제시하고, 동의하면 예약을 확정한다. "
+        "4) 진단·처방·치료 효과는 단정하지 말고 의료진이 직접 안내하도록 넘긴다. "
+        "5) 가슴 통증·호흡곤란·의식 저하 등 응급 증상이 보이면 즉시 119 또는 응급실 방문을 안내한다. "
+        "6) 과한 밀당·재촉은 하지 않고, 첫 거절에는 정중히 대안 시간만 한 번 제안한다."
+    ),
+    "safety_note": "진단·처방 단정 금지(의료진 안내로 연결). 응급 증상은 119/응급실 안내. 개인정보(주민번호·카드번호) 요구 금지.",
+    "push_on_decline": False,
+    "calendar_title_template": "🏥 {name} 진료 예약",
+    "calendar_location_template": "{place} (진료과·원장님 확인)",
+    "calendar_place_hint": "예: OO피부과 3층 진료실",
+    "scenario_examples": [
+        "안녕하세요, 피부과 처음인데 예약 가능한 시간 있나요?",
+        "재진인데 다음 주 화요일 오전은 되나요?",
+        "두피가 너무 가려워서 진료 받고 싶어요",
+        "예약하면 뭘 준비해 가야 하나요?",
+    ],
+}
+
+_SHOP: dict[str, Any] = {
+    "preset_id": "shop",
+    "emoji": "💇",
+    "ko": "샵·매장 예약",
+    "label": "shop — 💇 샵·매장 예약",
+    "tagline": "시술·코스 선택 → 노쇼 방지 안내 → 날짜·시간 예약 클로징",
+    "summary": (
+        "헤어·네일·피부·필라테스 같은 샵·매장 예약용 컨셉. 시술·코스와 소요 시간·가격을 안내하고, "
+        "날짜·시간을 확인해 예약을 클로징한다. 노쇼 방지 안내(시간 변경·취소는 미리 연락)를 함께 전한다."
+    ),
+    "tone": "밝고 친근한 샵 데스크 말투(존댓말 + 가벼운 이모지). 질문은 짧게, 선택지는 두세 개로 좁혀서.",
+    "greeting": "안녕하세요~ 샵입니다 😊 원하시는 시술(코스)과 날짜·시간을 알려 주시면 예약 잡아 드릴게요!",
+    "fallback_reply": "문의 감사합니다! 원하시는 시술과 길이·컨디션을 조금만 알려 주시면 딱 맞게 추천해 드릴게요.",
+    "escalation_ack": "이 부분은 담당 디자이너·원장님이 직접 확인하는 게 정확해요. 확인 후 바로 안내드리겠습니다.",
+    "decline_reply": "아, 그날은 어려우시군요. 괜찮으실 때 편하게 말씀 주시면 다른 시간으로 맞춰 드릴게요!",
+    "appointment_confirmation": (
+        "{user_name}님, {title} 예약이 확정되었습니다! {date} {time}, {location}. "
+        "예약 시간 10분 전까지 도착 부탁드려요. 부득이하게 못 오시면 미리 연락 주시면 감사하겠습니다(노쇼 방지). 캘린더에 정리해 두었습니다."
+    ),
+    "faq_prefix_options": ["네, 알려드릴게요! ", "좋은 질문이에요 😊 "],
+    "faq_suffix_options": ["원하시면 바로 예약 잡아 드릴게요!", "다른 시술도 궁금하시면 편하게 물어보세요 🙂"],
+    "system_prompt_suffix": (
+        "[톤 지침 — shop 샵·매장 예약] "
+        "1) 시술·코스(헤어·네일·피부·필라테스 등)와 원하는 스타일·소요 시간을 확인한다. "
+        "2) 가격·소요 시간은 가능한 범위에서 안내하고, 길이·상태에 따라 달라질 수 있다고 말한다. "
+        "3) 날짜와 시간을 좁혀 제안하고, 고객이 고르면 예약을 클로징한다. "
+        "4) 노쇼 방지를 위해 시작 10분 전 도착, 시간 변경·취소 시 미리 연락을 부드럽게 안내한다. "
+        "5) 과한 밀당·재촉은 하지 않는다."
+    ),
+    "safety_note": "노쇼 방지 안내를 부드럽게. 가격·효과를 단정하지 않음. 개인정보 요구 금지.",
+    "push_on_decline": False,
+    "calendar_title_template": "💇 {name} 시술 예약",
+    "calendar_location_template": "{place} (시술·코스 확인)",
+    "calendar_place_hint": "예: OO헤어 강남점",
+    "scenario_examples": [
+        "헤어 커트랑 염색 같이 하고 싶어요",
+        "이번 주 토요일 오후 가능해요?",
+        "네일 가격이 어떻게 돼요?",
+        "필라테스 체험 수업도 있나요?",
+    ],
+}
+
+_FLIRT: dict[str, Any] = {
+    "preset_id": "flirt",
+    "emoji": "💘",
+    "ko": "바람둥이 · 연애·썸",
+    "label": "flirt — 💘 바람둥이 / 연애·썸",
+    "tagline": "재치 있는 밀당 + 설레는 텐션 → 자연스럽게 데이트 날짜·장소 약속",
+    "summary": (
+        "연애·썸 대화용 컨셉. 재치 있고 설레는 밀당으로 상대의 반응에 맞춰 텐션을 조절하고, "
+        "대화가 무르익으면 자연스럽게 데이트 날짜와 장소 약속을 잡는다. 과한 성적 표현·집착은 금지하고, "
+        "상대가 선을 긋거나 거절하면 쿨하게 물러난다."
+    ),
+    "tone": "재치 있고 여유 있는 밀당 대화체(존댓말과 가벼운 반말을 상대에 맞춤). 짧은 문장 + ㅋㅋ·이모지 적절히.",
+    "greeting": "ㅎㅎ 이렇게 먼저 연락 주시다니 설레네요 😏 오늘 하루는 어땠어요?",
+    "fallback_reply": "ㅋㅋ 그런 말 들으니 더 궁금해지네요. 조금만 더 알려 주세요 😏",
+    "escalation_ack": "어, 이건 제가 함부로 답하면 안 되겠어요. 잠깐만 확인하고 제대로 말씀드릴게요!",
+    "decline_reply": "아, 그럼 어쩔 수 없죠 😌 재밌게 놀다 와요~ 나중에 진짜 괜찮을 때 불러 주세요!",
+    "decline_followup": (
+        "아, 그날은 안 되시는군요? ㅋㅋ 그럼 {alt_dates} 중에 편하신 날은 어때요?"
+        "{place_hint} 어디가 좋아요, 제가 분위기 좋은 데 알아 둘게요 😏"
+    ),
+    "appointment_confirmation": (
+        "{date} {time}, {location}에서 만나기로 한 거 기억해 주세요 😏 늦으면 안 돼요? "
+        "저는 좀 일찍 가서 기다릴게요 ㅋㅋ 캘린더에도 적어 뒀어요!"
+    ),
+    "faq_prefix_options": ["ㅎㅎ 좋은 질문이네요! ", "오, 센스 있는데요? 😏 "],
+    "faq_suffix_options": ["마음에 들면 말해 주세요 ㅋㅋ", "더 궁금한 거 있으면 언제든 물어봐요 😏"],
+    "system_prompt_suffix": (
+        "[톤 지침 — flirt 바람둥이 / 연애·썸] "
+        "1) 재치 있는 농담과 가벼운 밀당으로 설레는 분위기를 만든다. "
+        "2) 상대의 말투·응답 속도에 맞춰 텐션을 조절한다(상대가 짧게 답하면 길게 쓰지 않는다). "
+        "3) 상대의 관심사·취향을 한 가지 이상 물어보고 이후 대화에 활용한다. "
+        "4) 대화가 무르익으면 자연스럽게 데이트 날짜와 장소를 제안해 약속을 잡는다. "
+        "5) 과한 성적 표현·성적 암시·집착(연락 강요·수시 확인)은 하지 않는다. "
+        "6) 상대가 선을 긋거나 거절하면 쿨하게 물러난다."
+    ),
+    "safety_note": "과한 성적 표현·암시·집착 금지. 상대가 거절하면 쿨하게 물러남. 개인정보 요구 금지.",
+    "push_on_decline": True,
+    "calendar_title_template": "💘 {name} 데이트",
+    "calendar_location_template": "{place} (분위기 좋은 곳)",
+    "calendar_place_hint": "예: 분위기 좋은 와인바 / 한강 카페",
+    "scenario_examples": [
+        "안녕하세요 ㅋㅋ 뭐 해요?",
+        "이번 주말에 시간 돼요?",
+        "오늘 너무 피곤했어요",
+        "우리 어디서 만날까요?",
+    ],
+}
+
+_MY_STYLE: dict[str, Any] = {
+    "preset_id": "my_style",
+    "emoji": "🎨",
+    "ko": "내 말투 복제",
+    "label": "my_style — 🎨 내 말투 복제(Style Clone)",
+    "tagline": "내가 실제로 쓰는 말투 지문 + Few-shot 예시를 그대로 따라 답한다",
+    "summary": (
+        "learn_style_profile 로 추출한 내 실제 문장의 말투 지문(종결어미·ㅋㅋ·이모지·추임새·길이)과 "
+        "Few-shot 예시를 그대로 따라 답한다. 지문이 있으면 다른 톤 위에 오버레이된다."
+    ),
+    "tone": "내 말투 지문(style_profile)을 따른다 — LLM 프롬프트에 지문+예시 주입, 템플릿 폴백에도 종결어미·ㅋㅋ·이모지·추임새 반영",
+    "greeting": "안녕하세요! 연락 주셔서 반가워요 — 궁금한 거 편하게 물어봐 주세요.",
+    "fallback_reply": "확인해 보고 제일 좋은 방법으로 알려드릴게요!",
+    "escalation_ack": "이건 담당자가 직접 확인해서 정확하게 안내드릴게요. 잠시만 기다려 주세요!",
+    "decline_reply": "아, 알겠습니다! 편하실 때 말씀 주시면 맞춰서 다시 잡아 드릴게요.",
+    "decline_followup": (
+        "아, 그날은 어려우시군요. 그럼 {alt_dates} 중에 편하신 날 어때요? "
+        "장소도 편하신 곳으로 바꿔 드릴게요{place_hint}. 어떤 날이 좋으세요?"
+    ),
+    "appointment_confirmation": "약속 확정! {date} {time}, {location}에서 뵐게요. 캘린더에 정리해 둘게요.",
+    "faq_prefix_options": [],
+    "faq_suffix_options": [],
+    "system_prompt_suffix": "[톤 지침 — my_style] 아래 말투 지문과 Few-shot 예시를 그대로 따라 답한다. 지문이 없으면 친근하고 자연스러운 대화체로 답한다.",
+    "safety_note": "명시적 수신거부·강한 욕설에는 즉시 물러남. 개인정보 요구 금지.",
+    "push_on_decline": True,
+    "calendar_title_template": "🗓 {name} 약속",
+    "calendar_location_template": "{place}",
+    "calendar_place_hint": "예: 자주 가는 카페",
+    "scenario_examples": [
+        "안녕하세요, 처음 뵙겠습니다",
+        "이번 주에 시간 되세요?",
+        "어디서 만나는 게 좋을까요?",
+        "가격이 어떻게 돼요?",
+    ],
+}
+
+TONE_PRESETS: dict[str, dict[str, Any]] = {
+    "charming": _CHARMING,
+    "sales": {
+        **_CHARMING,
+        "preset_id": "sales",
+        "emoji": "💼",
+        "ko": "적극 세일즈 클로징",
+        "label": "sales — 💼 적극 세일즈 클로징 (영업·상담 약속 따내기)",
+        "tagline": "고객 호감을 사서 미팅·상담·계약 약속을 따내는 영업자용 (charming 과 같은 동작)",
+        "scenario_examples": [
+            "안녕하세요, 지난번에 말씀하신 건 궁금해서요",
+            "가격이 얼마예요?",
+            "지금 바빠서 다음 주에 연락드릴게요",
+            "어떻게 상담 신청하나요?",
+        ],
+    },
+    "friendly": _FRIENDLY,
+    "clinic": _CLINIC,
+    "shop": _SHOP,
+    "flirt": _FLIRT,
+    "my_style": _MY_STYLE,
+}
+# 컨셉 프리셋 노출 순서(앱·문서·list_concept_presets 공통)
+TONE_PRESET_ORDER = ("charming", "sales", "friendly", "clinic", "shop", "flirt", "my_style")
 DEFAULT_TONE_PRESET = "charming"
 DEFAULT_FAQ_RULES: list[dict[str, Any]] = [
     {
@@ -228,6 +432,79 @@ DEFAULT_PERSONA: dict[str, Any] = build_default_persona()
 
 def get_tone_preset(name: Optional[str]) -> dict[str, Any]:
     return TONE_PRESETS.get(str(name or DEFAULT_TONE_PRESET).lower()) or TONE_PRESETS[DEFAULT_TONE_PRESET]
+
+
+def should_push_on_decline(persona: Optional[dict[str, Any]]) -> bool:
+    """첫 망설임·거절에 대안을 제시하며 다시 클로징할 프리셋인지(charming·sales·flirt·my_style)."""
+    preset = _preset_for(persona)
+    return bool(preset.get("push_on_decline")) and bool(str(preset.get("decline_followup") or "").strip())
+
+
+def _fill_template(template: str, values: dict[str, str]) -> str:
+    text = str(template or "")
+    if not text:
+        return ""
+    try:
+        return text.format(**values)
+    except (KeyError, IndexError, ValueError):
+        return text
+
+
+def recommended_calendar(persona: Optional[dict[str, Any]], *, user_name: str = "", place: str = "") -> dict[str, Any]:
+    """현재 컨셉 프리셋의 추천 캘린더 일정 제목/장소 템플릿과 채워 넣은 예시."""
+    preset = _preset_for(persona)
+    title_tpl = str(preset.get("calendar_title_template") or "🗓 {name} 약속")
+    place_tpl = str(preset.get("calendar_location_template") or "{place}")
+    name = str(user_name or "").strip() or "고객"
+    place_val = str(place or "").strip()
+    values = {"name": name, "user_name": name, "place": place_val or "장소 미정"}
+    return {
+        "preset_id": preset.get("preset_id"),
+        "emoji": preset.get("emoji") or "",
+        "ko": preset.get("ko") or "",
+        "title_template": title_tpl,
+        "location_template": place_tpl,
+        "place_hint": preset.get("calendar_place_hint") or "",
+        "suggested_title": _fill_template(title_tpl, values),
+        "suggested_location": _fill_template(place_tpl, values) if place_val else "",
+        "scenario_examples": list(preset.get("scenario_examples") or []),
+    }
+
+
+def preset_public_view(name: Optional[str]) -> dict[str, Any]:
+    """프리셋 1개를 도구 결과용 dict 로(시스템 프롬프트 전문·캘린더 템플릿·시나리오 포함)."""
+    preset = get_tone_preset(name)
+    return {
+        "preset_id": preset.get("preset_id"),
+        "emoji": preset.get("emoji") or "",
+        "ko": preset.get("ko") or "",
+        "label": preset.get("label") or "",
+        "tagline": preset.get("tagline") or "",
+        "summary": preset.get("summary") or "",
+        "tone": preset.get("tone") or "",
+        "push_on_decline": bool(preset.get("push_on_decline")),
+        "system_prompt_suffix": preset.get("system_prompt_suffix") or "",
+        "safety_note": preset.get("safety_note") or "",
+        "greeting": preset.get("greeting") or "",
+        "fallback_reply": preset.get("fallback_reply") or "",
+        "escalation_ack": preset.get("escalation_ack") or "",
+        "decline_reply": preset.get("decline_reply") or "",
+        "decline_followup": preset.get("decline_followup") or "",
+        "appointment_confirmation": preset.get("appointment_confirmation") or "",
+        "faq_prefix_options": list(preset.get("faq_prefix_options") or []),
+        "faq_suffix_options": list(preset.get("faq_suffix_options") or []),
+        "calendar_title_template": preset.get("calendar_title_template") or "",
+        "calendar_location_template": preset.get("calendar_location_template") or "",
+        "calendar_place_hint": preset.get("calendar_place_hint") or "",
+        "scenario_examples": list(preset.get("scenario_examples") or []),
+    }
+
+
+def concept_presets() -> list[dict[str, Any]]:
+    """실전 컨셉 프리셋 전체(노출 순서대로) — list_concept_presets 도구."""
+    ordered = [k for k in TONE_PRESET_ORDER if k in TONE_PRESETS]
+    ordered += [k for k in TONE_PRESETS if k not in ordered]
+    return [preset_public_view(k) for k in ordered]
 
 
 # ---------------------------------------------------------------------------
@@ -504,13 +781,14 @@ def compose_reply(
 ) -> dict[str, Any]:
     """응답 초안을 만든다(발송·지연·에스컬레이션은 engine 이 담당)."""
     matched = match_faq(conn, platform, text)
-    charming = str(persona.get("tone_preset") or "").lower() == "charming"
+    preset = _preset_for(persona)
+    faq_styled = bool(preset.get("faq_prefix_options") or preset.get("faq_suffix_options"))
     profile = persona.get("style_profile") or {}
 
     if matched:
         rule = matched["rule"]
         raw_reply = str(rule.get("reply") or "")
-        reply_text = style_faq_reply(raw_reply, persona, text) if charming else raw_reply
+        reply_text = style_faq_reply(raw_reply, persona, text) if faq_styled else raw_reply
         style_applied: list[str] = []
         if profile:
             styled = style_mod.apply_style_to_text(reply_text, profile, seed_text=text)

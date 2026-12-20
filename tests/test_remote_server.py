@@ -66,7 +66,7 @@ def test_resolve_remote_config_defaults_env_and_cli(monkeypatch):
     assert cfg["transport"] == "stdio" and cfg["host"] == "127.0.0.1" and cfg["port"] == 8000
     assert cfg["auth_enabled"] is False and cfg["auth_token"] is None
     assert cfg["endpoint"] is None and cfg["healthz_path"] == "/healthz"
-    assert cfg["webhook_paths"] == {"line": "/webhooks/line", "x": "/webhooks/x"}
+    assert cfg["webhook_paths"] == {"line": "/webhooks/line", "x": "/webhooks/x", "kakao_biz": "/webhook/kakao"}
 
     env = {"TALKBRIDGE_TRANSPORT": "sse", "TALKBRIDGE_HOST": "0.0.0.0", "TALKBRIDGE_PORT": "9100", "TALKBRIDGE_AUTH_TOKEN": "secret-token-xyz"}
     cfg = remote.resolve_remote_config(env=env)
@@ -96,9 +96,9 @@ def test_build_http_app_rejects_stdio():
 def test_health_payload_contents(settings):
     payload = _remote().health_payload(settings)
     assert payload["ok"] is True and payload["status"] == "ok"
-    assert payload["server"] == "talkbridge-mcp" and payload["version"] == "0.1.0"
+    assert payload["server"] == "talkbridge-mcp" and payload["version"] == "0.2.0"
     assert payload["live_ready"] is False and payload["healthz_path"] == "/healthz"
-    assert payload["webhook_paths"]["line"] == "/webhooks/line"
+    assert payload["webhook_paths"]["line"] == "/webhooks/line" and payload["webhook_paths"]["kakao_biz"] == "/webhook/kakao"
     data = payload["data"]
     assert data["platforms"]["line"]["configured"] is False and data["platforms"]["x"]["configured"] is False
     assert data["counts"]["conversations"] == 3 and data["counts"]["messages"] == 6

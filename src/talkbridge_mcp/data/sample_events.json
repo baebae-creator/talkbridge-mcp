@@ -1,5 +1,5 @@
 {
-  "_comment": "talkbridge-mcp 내장 샘플 이벤트(is_sample: true). LINE 웹훅 원문 형식과 X(멘션+DM) 간단 형식. 실 API 키가 없어도 process_incoming_event · worker --once · 웹훅 테스트가 동작하도록 쓰입니다.",
+  "_comment": "talkbridge-mcp 내장 샘플 이벤트(is_sample: true). LINE 웹훅 원문, X(멘션+DM) 간단 형식, 카카오톡 비즈니스(카카오 i 오픈빌더 스킬 요청 원문) 예시. 실 API 키가 없어도 process_incoming_event · worker --once · 웹훅 테스트가 동작하도록 쓰입니다.",
   "line": {
     "destination": "Uline_bot_sample",
     "events": [
@@ -7,11 +7,20 @@
         "type": "message",
         "mode": "active",
         "timestamp": 1797667500000,
-        "source": {"type": "user", "userId": "Uline_evt_001"},
+        "source": {
+          "type": "user",
+          "userId": "Uline_evt_001"
+        },
         "webhookEventId": "sample-line-evt-001",
-        "deliveryContext": {"isRedelivery": false},
+        "deliveryContext": {
+          "isRedelivery": false
+        },
         "replyToken": "sample-reply-token-001",
-        "message": {"id": "sample-msg-001", "type": "text", "text": "운영시간이 언제인가요?"},
+        "message": {
+          "id": "sample-msg-001",
+          "type": "text",
+          "text": "운영시간이 언제인가요?"
+        },
         "user_name": "이서연",
         "is_sample": true
       },
@@ -19,11 +28,20 @@
         "type": "message",
         "mode": "active",
         "timestamp": 1797667560000,
-        "source": {"type": "user", "userId": "Uline_evt_002"},
+        "source": {
+          "type": "user",
+          "userId": "Uline_evt_002"
+        },
         "webhookEventId": "sample-line-evt-002",
-        "deliveryContext": {"isRedelivery": false},
+        "deliveryContext": {
+          "isRedelivery": false
+        },
         "replyToken": "sample-reply-token-002",
-        "message": {"id": "sample-msg-002", "type": "text", "text": "배송은 며칠 걸리나요?"},
+        "message": {
+          "id": "sample-msg-002",
+          "type": "text",
+          "text": "배송은 며칠 걸리나요?"
+        },
         "user_name": "최도현",
         "is_sample": true
       },
@@ -31,11 +49,20 @@
         "type": "message",
         "mode": "active",
         "timestamp": 1797667620000,
-        "source": {"type": "user", "userId": "Uline_evt_003"},
+        "source": {
+          "type": "user",
+          "userId": "Uline_evt_003"
+        },
         "webhookEventId": "sample-line-evt-003",
-        "deliveryContext": {"isRedelivery": false},
+        "deliveryContext": {
+          "isRedelivery": false
+        },
         "replyToken": "sample-reply-token-003",
-        "message": {"id": "sample-msg-003", "type": "text", "text": "결제가 두 번 된 것 같아요. 환불해 주세요."},
+        "message": {
+          "id": "sample-msg-003",
+          "type": "text",
+          "text": "결제가 두 번 된 것 같아요. 환불해 주세요."
+        },
         "user_name": "정하늘",
         "is_sample": true
       },
@@ -43,11 +70,20 @@
         "type": "message",
         "mode": "active",
         "timestamp": 1797667680000,
-        "source": {"type": "user", "userId": "Uline_evt_004"},
+        "source": {
+          "type": "user",
+          "userId": "Uline_evt_004"
+        },
         "webhookEventId": "sample-line-evt-004",
-        "deliveryContext": {"isRedelivery": false},
+        "deliveryContext": {
+          "isRedelivery": false
+        },
         "replyToken": "sample-reply-token-004",
-        "message": {"id": "sample-msg-004", "type": "text", "text": "제 번호는 010-1234-5678, 이메일은 seoyeon@example.com 이에요. 여기로 연락 주세요."},
+        "message": {
+          "id": "sample-msg-004",
+          "type": "text",
+          "text": "제 번호는 010-1234-5678, 이메일은 seoyeon@example.com 이에요. 여기로 연락 주세요."
+        },
         "user_name": "한서연",
         "is_sample": true
       },
@@ -55,11 +91,20 @@
         "type": "message",
         "mode": "active",
         "timestamp": 1797667740000,
-        "source": {"type": "user", "userId": "Uline_evt_005"},
+        "source": {
+          "type": "user",
+          "userId": "Uline_evt_005"
+        },
         "webhookEventId": "sample-line-evt-005",
-        "deliveryContext": {"isRedelivery": false},
+        "deliveryContext": {
+          "isRedelivery": false
+        },
         "replyToken": "sample-reply-token-005",
-        "message": {"id": "sample-msg-005", "type": "text", "text": "ㅅㅂ 뭐 이딴 앱이 다 있어"},
+        "message": {
+          "id": "sample-msg-005",
+          "type": "text",
+          "text": "ㅅㅂ 뭐 이딴 앱이 다 있어"
+        },
         "user_name": "익명",
         "is_sample": true
       },
@@ -67,11 +112,20 @@
         "type": "message",
         "mode": "active",
         "timestamp": 1797667800000,
-        "source": {"type": "user", "userId": "Uline_evt_006"},
+        "source": {
+          "type": "user",
+          "userId": "Uline_evt_006"
+        },
         "webhookEventId": "sample-line-evt-006",
-        "deliveryContext": {"isRedelivery": false},
+        "deliveryContext": {
+          "isRedelivery": false
+        },
         "replyToken": "sample-reply-token-006",
-        "message": {"id": "sample-msg-006", "type": "text", "text": "혹시 주차 가능한가요?"},
+        "message": {
+          "id": "sample-msg-006",
+          "type": "text",
+          "text": "혹시 주차 가능한가요?"
+        },
         "user_name": "윤서준",
         "is_sample": true
       }
@@ -123,5 +177,39 @@
         "is_sample": true
       }
     ]
+  },
+  "kakao_biz": {
+    "intent": {
+      "id": "sample-kakao-intent-001",
+      "name": "운영시간 문의"
+    },
+    "userRequest": {
+      "timezone": "Asia/Seoul",
+      "block": {
+        "id": "sample-kakao-block-001",
+        "name": "상담 시작"
+      },
+      "utterance": "운영시간이 언제인가요?",
+      "lang": "ko",
+      "user": {
+        "id": "kakao_sample_user_001",
+        "type": "talkUser",
+        "properties": {
+          "plusfriendUserKey": "kakao_sample_user_001",
+          "nickname": "카톡상담"
+        }
+      }
+    },
+    "bot": {
+      "id": "sample-kakao-bot-001",
+      "name": "TalkBridge 샘플봇"
+    },
+    "action": {
+      "name": "상담 시작",
+      "params": {},
+      "detailParams": {},
+      "clientExtra": {}
+    },
+    "is_sample": true
   }
 }

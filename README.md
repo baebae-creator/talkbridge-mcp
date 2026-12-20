@@ -1,23 +1,27 @@
-# TalkBridge (`talkbridge-mcp`) **v0.1.0**
+# TalkBridge (`talkbridge-mcp`) **v0.2.0**
 
-> 💬 **판매자·영업자·컨설턴트를 위한 X / LINE 세일즈 대화 MCP — 잠재고객과의 대화를 24시간 자동으로 이어 가고, 미팅 약속을 성사시켜 캘린더와 보고서로 정리합니다.**
+> 💬 **판매자·영업자·컨설턴트·병원·샵을 위한 X / LINE / 카카오톡 비즈니스 세일즈·예약 대화 MCP — 잠재고객과의 대화를 24시간 자동으로 이어 가고, 미팅·예약 약속을 성사시켜 캘린더와 보고서로 정리합니다.**
 
-X(트위터) API v2 + LINE Messaging API(공식계정)를 한 MCP 서버로 묶어, AI 에이전트(Claude Desktop · Claude Code · Cursor)나 주기 워커가
-① 24시간 자동응답(페르소나 · FAQ · 선택적 LLM) → ② **꼬시는 말투(`charming`) 톤으로 자연스럽게 일정·장소 제안 → 약속 성사** →
-③ **iCalendar(.ics) · Google Calendar 등록** → ④ **대화 요약 보고서(Markdown)** 까지 이어 주는 **세일즈 클로징 MCP**입니다.
+X(트위터) API v2 + LINE Messaging API(공식계정) + **카카오톡 비즈니스(카카오 i 오픈빌더 스킬 서버 + 상담톡·알림톡 딜러사 API)** 를 한 MCP 서버로 묶어, AI 에이전트(Claude Desktop · Claude Code · Cursor)나 주기 워커가
+① 24시간 자동응답(실전 컨셉 프리셋 · FAQ · 선택적 LLM) → ② **컨셉에 맞는 말투로 자연스럽게 일정·장소 제안 → 약속 성사** →
+③ **iCalendar(.ics) · Google Calendar 등록** → ④ **대화 요약 보고서(Markdown)** 까지 이어 주는 **세일즈·예약 클로징 MCP**입니다.
 
 - 공개명: **TalkBridge** · 패키지/저장소명: `talkbridge-mcp` · MCP Registry 네임스페이스 `io.github.baebae-creator/talkbridge-mcp`
-- 도구 **20개** = 상태·조회 4 + 자동응답·운영 10 + 약속·캘린더·보고서 6
+- 도구 **24개** = 상태·조회 4 + 가이드 2(`get_channel_status` · `list_concept_presets`) + 자동응답·운영 12 + 약속·캘린더·보고서 6
+- **실전 컨셉 프리셋 7종** — 💼 적극 세일즈 클로징(`charming` / `sales`) · 😊 친근한 일상 응대(`friendly`) · 🏥 병원·클리닉 예약(`clinic`) · 💇 샵·매장 예약(`shop`) · 💘 바람둥이/연애·썸(`flirt`) · 🎨 내 말투 복제(`my_style`). 각 프리셋에 시스템 프롬프트·**추천 캘린더 일정 제목/장소 템플릿**·시뮬레이터 시나리오 예시 포함
 - Python 3.10+ · `mcp` SDK(FastMCP 1.x / `MCPServer` 2.x 호환, mcp 2.3.0에서 검증) · SQLite · 표준 라이브러리 `urllib` + `hmac` 만 사용(추가 HTTP 라이브러리 없음)
-- 원격 HTTP MCP(`streamable-http` · `sse`) + Bearer 인증 + `/healthz` + `/webhooks/line` · `/webhooks/x` + `TALKBRIDGE_ALLOWED_HOSTS`(DNS 리바인딩 보호) + Dockerfile/워커
-- **API 키 없이도** 내장 샘플 대화·이벤트(`is_sample: true`)와 모의 HTTP 로 100% 동작합니다. **실발송은 `TALKBRIDGE_ENABLE_LIVE=1` 게이트를 통과해야만** 일어납니다.
+- 원격 HTTP MCP(`streamable-http` · `sse`) + Bearer 인증 + `/healthz` + `/webhooks/line` · `/webhooks/x` + **`/webhook/kakao`**(별칭 `/webhooks/kakao`, 오픈빌더 스킬 서버) + `TALKBRIDGE_ALLOWED_HOSTS`(DNS 리바인딩 보호) + Dockerfile/워커
+- **API 키 없이도** 내장 샘플 대화·이벤트(`is_sample: true`)와 모의 HTTP 로 100% 동작합니다. **실발송은 `TALKBRIDGE_ENABLE_LIVE=1` 게이트를 통과해야만** 일어납니다(기본 드라이런).
+
+> 💛 **카카오톡 비즈니스 참고**: **일반 개인 카카오톡 계정은 연결할 수 없습니다** — 카카오 공개 API 가 없고 약관상 봇·자동화가 금지되어 있어요. **사업자(카카오 비즈니스) 카카오톡 채널 + 카카오 i 오픈빌더 봇**이 필요하며, 인바운드는 오픈빌더 스킬 웹훅(`POST /webhook/kakao`)으로, 아웃바운드(상담톡·알림톡)는 공식 딜러사(Solapi / NHN Cloud / Bizmsg / 범용 REST)로 발송합니다.
 
 > ⚠️ **검증 한계(정직한 고지)**
-> - 내장 샘플 대화 3건·메시지 6건·에스컬레이션 1건·LINE 이벤트 6건·X 멘션/DM 4건은 **샘플**(`is_sample: true`)이며 실제 고객 데이터가 아닙니다.
+> - 내장 샘플 대화 3건·메시지 6건·에스컬레이션 1건·LINE 이벤트 6건·X 멘션/DM 4건·카카오 오픈빌더 스킬 요청 1건은 **샘플**(`is_sample: true`)이며 실제 고객 데이터가 아닙니다.
+> - 카카오톡 비즈니스 어댑터(오픈빌더 스킬 요청 파싱·스킬 응답 v2.0·딜러사 요청 빌더 4종)도 **모의 HTTP 단위 테스트로만 검증**했습니다. 실제 딜러사 계약·발신 프로필 키·알림톡 템플릿 승인·오픈빌더 봇 연결은 실계정으로 재확인이 필요합니다.
 > - LINE Messaging API(`X-Line-Signature` HMAC-SHA256, `/v2/bot/message/reply` · `/push`) 와 X API v2(OAuth 2.0 Bearer, OAuth 1.0a HMAC-SHA1 서명, `/2/uploads` 없음 — `/2/users/:id/mentions` · `/2/dm_events` · `POST /2/tweets` · `POST /2/dm_conversations/with/:participant_id/messages`, Account Activity 웹훅 서명·CRC) 어댑터는 **실 API 키 없이 모의 HTTP 단위 테스트로만 검증**했습니다. 실제 계정 권한(DM 권한, OAuth 1.0a Read and Write, X 유료 플랜·크레딧, LINE 채널 토큰)과 응답 스키마는 키 발급 후 재확인이 필요합니다.
 > - X API 비용 단가는 **추정치**(DM 수신 $0.010, DM 발신 $0.015, 멘션 답글 $0.010, 멘션 조회 $0.005 등)이며 실제 청구액은 X 개발자 콘솔에서 확인해야 합니다. 비용 상한(`TALKBRIDGE_X_DAILY_BUDGET_USD`)은 이 추정 단가로 원장(`cost_ledger`)을 기록해 계산합니다.
 > - Google Calendar API(`POST /calendar/v3/calendars/{calendar_id}/events`)도 모의 HTTP 로만 검증했습니다. 자격증명이 없으면 표준 `.ics` 파일과 구조화된 캘린더 이벤트 JSON 으로 대체합니다.
-> - TalkBridge 는 **LINE · X · Google 의 공식 제품이 아니며** 제휴·인증 관계가 없습니다. 각 상표는 해당 소유자의 것입니다.
+> - TalkBridge 는 **LINE · X · Kakao · Google 의 공식 제품이 아니며** 제휴·인증 관계가 없습니다. 각 상표는 해당 소유자의 것입니다.
 > - **적극 세일즈 모드가 기본값**입니다 — 연속 자동응답 상한·일일 상한·쿨다운은 `0`(무제한/없음), X 일일 비용 상한은 `$50.00`이 기본이고 원할 때만 환경변수로 조입니다. `charming` 톤은 상대가 한 번 망설이거나 거절해도 바로 물러나지 않고 대안 날짜·장소를 제시하며 다시 클로징하되, **명시적 수신거부·강한 욕설에는 즉시 물러나고, 과한 성적 표현·개인정보 요구는 금지**합니다. 봇 자기 메시지 무시·PII 마스킹·STOP/킬 스위치는 항상 유지됩니다. 실제 운영에서는 각 플랫폼의 스팸·자동화 정책과 지역 광고·개인정보 규정을 함께 확인하세요.
 
 ---
@@ -27,6 +31,7 @@ X(트위터) API v2 + LINE Messaging API(공식계정)를 한 MCP 서버로 묶�
 ```
 X (트위터) API v2  ── 웹훅(/webhooks/x) · 워커 폴링(멘션/DM) ──┐
 LINE Messaging API ── 웹훅(/webhooks/line, X-Line-Signature) ─┤
+카카오톡 비즈니스 ── 오픈빌더 스킬(/webhook/kakao) ─────────────┤  아웃바운드: 상담톡·알림톡 딜러사(Solapi/NHN/Bizmsg/generic)
                                                               ▼
 무한루프 방지(자기 메시지·중복 무시) → PII·금칙어 마스킹 → 킬 스위치 → 자동응답 모드 → 쿨다운(기본 0)
    → [약속 목표 수락/거절 감지 → 확정 / 첫 거절엔 대안 제시(적극 세일즈) → 두 번째·수신거부엔 물러남] → 연속 미답변
@@ -38,7 +43,7 @@ LINE Messaging API ── 웹훅(/webhooks/line, X-Line-Signature) ─┤
      ▼                    ▼                            ▼                            ▼
 ┌──────────────┐  ┌────────────────────┐   ┌────────────────────────┐   ┌────────────────────────┐
 │ engine.py    │  │ persona.py         │   │ guard.py               │   │ delay.py               │
-│ 수신 파이프라인│  │ 톤 프리셋(charming) │   │ PII·금칙어 마스킹        │   │ 랜덤 지터 + 타이핑 가산   │
+│ 수신 파이프라인│  │ 컨셉 프리셋 7종     │   │ PII·금칙어 마스킹        │   │ 랜덤 지터 + 타이핑 가산   │
 │ 약속·캘린더·  │  │ FAQ 매칭·검증       │   │ 에스컬레이션 트리거       │   │ LINE replyToken 안전 상한│
 │ 보고서 조율   │  │ LLM(OpenAI/Gemini) │   │ 수락 감지·킬 스위치·쿨다운 │   │ push 폴백·TEST_NO_SLEEP  │
 └──────────────┘  └────────────────────┘   └────────────────────────┘   └────────────────────────┘
@@ -50,9 +55,11 @@ LINE Messaging API ── 웹훅(/webhooks/line, X-Line-Signature) ─┤
 │ db.py        SQLite: conversations · messages · personas · faq_rules · escalations ·        │
 │              cost_ledger · appointments · runtime_state                                     │
 │ adapters/    line.py(X-Line-Signature·reply·push) · x.py(Bearer/OAuth1.0a·mentions·DM·CRC)  │
+│              kakao.py(오픈빌더 스킬 요청 파싱·스킬 응답 v2.0·딜러사 아웃바운드 4종)            │
 │ remote.py    SSE/Streamable HTTP · Bearer 인증 · /healthz · /webhooks/line · /webhooks/x    │
+│              · /webhook/kakao(오픈빌더 스킬 서버)                                            │
 │ worker.py    주기 루프: X 멘션/DM 폴링 → 자동응답 → 비용/에스컬레이션/약속 요약              │
-│ server.py    MCP 도구 20개 · --check · --list-tools · stdio/HTTP                           │
+│ server.py    MCP 도구 24개 · --check · --list-tools · stdio/HTTP                           │
 └────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -62,21 +69,23 @@ talkbridge-mcp/
   src/talkbridge_mcp/
     server.py · engine.py · persona.py · guard.py · style.py · delay.py · calendar.py · report.py
     config.py · db.py · remote.py · worker.py · util.py
-    adapters/line.py · x.py · base.py · __init__.py
+    adapters/line.py · x.py · kakao.py · base.py · __init__.py
     data/sample_data.json       # 샘플 대화 3건 · 메시지 6건 · 에스컬레이션 1건 (is_sample: true)
-    data/sample_events.json     # 샘플 LINE 웹훅 6건 · X 멘션/DM 4건 (is_sample: true)
-  tests/                        # pytest 108개
+    data/sample_events.json     # 샘플 LINE 웹훅 6건 · X 멘션/DM 4건 · 카카오 스킬 요청 1건 (is_sample: true)
+  tests/                        # pytest 121개
 ```
 
 ---
 
-## 2. MCP 도구 22개
+## 2. MCP 도구 24개
 
-### 2-1. 상태 · 조회 (4)
+### 2-1. 상태 · 조회 · 가이드 (6)
 
 | 도구 | 입력(핵심) | 출력(핵심) |
 |---|---|---|
-| `get_status` | — | 연결·실발송 게이트(드라이런/라이브)·킬 스위치·자동응답 모드·X 예산 사용률·**응답 속도 프로파일(`reply_speed`)**·DB 카운트 |
+| `get_status` | — | 연결·실발송 게이트(드라이런/라이브)·킬 스위치·자동응답 모드·X 예산 사용률·**응답 속도 프로파일(`reply_speed`)**·컨셉 프리셋 요약·DB 카운트 |
+| `get_channel_status` | — | **채널별 연결 상태** — LINE · X · **카카오톡 비즈니스**(오픈빌더 스킬 `/webhook/kakao`·딜러사 provider·스킬/아웃바운드 설정 여부·실발송 가능 여부·차단 사유·"일반 개인 카톡 불가" 안내) + 컨셉 프리셋 요약(비밀 값 비노출) |
+| `list_concept_presets` | — | **실전 컨셉 프리셋 7종**의 시스템 프롬프트(`system_prompt_suffix`)·추천 캘린더 제목/장소 템플릿·시뮬레이터 시나리오 예시·확정/거절 문구·`push_on_decline` |
 | `list_conversations` | `platform` `status` `limit` `include_sample` | 대화 목록 + 마지막 메시지·메시지 수·열린 에스컬레이션·약속 수 |
 | `get_conversation_history` | `conversation_id` 또는 `platform`+`user_id` | 전체 메시지(마스킹 본문·지연·상태) + 에스컬레이션 + 약속 이력 |
 | `get_cost_report` | `days` `platform` `detailed` | 오늘/일별/작업별 X 비용 추정 원장 + 일일 예산 사용률 |
@@ -86,13 +95,13 @@ talkbridge-mcp/
 | 도구 | 입력(핵심) | 출력(핵심) |
 |---|---|---|
 | `send_reply` | `conversation_id` `text` `apply_delay` `delay_override` | 운영자 답장(LINE push / X 마지막 멘션 답글·DM). **`delay_s`·`scheduled_delay_s`·`delay`·`reply_speed` 포함**, 연속 자동응답 카운터 초기화 |
-| `configure_persona` | `persona_id` `tone_preset`(charming/friendly/my_style) `name` `tone` `system_prompt` `banned_words` `fallback_reply` `greeting` `escalation_ack` **`delay_min_s` `delay_max_s` `typing_cps`** `reset_speed_profile` `clear_style_profile` | 페르소나 저장 + 프리셋 정보 + `reply_speed`·`sample_delay_s`·`delay_preview`(계산된 지연) + `has_style_profile`·`style_summary` |
+| `configure_persona` | `persona_id` `tone_preset`(charming / sales / friendly / clinic / shop / flirt / my_style) `name` `tone` `system_prompt` `banned_words` `fallback_reply` `greeting` `escalation_ack` **`delay_min_s` `delay_max_s` `typing_cps`** `reset_speed_profile` `clear_style_profile` | 페르소나 저장 + 프리셋 정보(이모지·캘린더 템플릿·시나리오 예시·`recommended_calendar`) + `reply_speed`·`sample_delay_s`·`delay_preview`(계산된 지연) + `has_style_profile`·`style_summary` |
 | `learn_style_profile` | `samples`(줄바꿈 10~30줄 또는 JSON 배열) `persona_id` `tone_preset?` | **내 말투 복제(Style Clone)** — 말투 지문(`style_profile`: 평균 문장 길이·종결어미·격식·ㅋㅋ/ㅎㅎ·이모지·추임새·문장부호/줄바꿈 습관) + Few-shot 예시 5~10개를 추출해 `personas` 테이블에 저장. `tone_preset` 비우면 `my_style`, 다른 톤을 주면 그 톤 위에 지문 오버레이 |
 | `clone_my_style` | `samples` `persona_id` `tone_preset?` | `learn_style_profile` 별칭 — 내 문장 샘플로 말투 복제를 켠다 |
 | `upsert_faq_rule` | `rule_json` (`faq_id?` `name` `platform` `keywords` `pattern` `reply` `priority` `enabled` `requires_human`) | 검증·저장(키워드 부분일치 / 정규식) |
 | `list_faq_rules` | `platform` `enabled_only` | FAQ 규칙 목록(우선순위 순) |
 | `simulate_reply` | `platform` `text` `conversation_id?` `user_id?` `persona_id?` `use_llm?` `delay_override?` | **DB 무변경** 미리보기: 마스킹·트리거·응답 초안(톤 반영)·**`delay_s`·`delay_profile`·`reply_speed`**·루프 가드 예측 |
-| `process_incoming_event` | `event_json` (정규화 이벤트 / LINE 웹훅 / X 샘플·웹훅 / 목록) `delay_override?` | 파이프라인 실행 결과(action·reply·escalation·guard·**`scheduled_delay_s`·`delay`·`reply_speed`**) |
+| `process_incoming_event` | `event_json` (정규화 이벤트 / LINE 웹훅 / X 샘플·웹훅 / **카카오 오픈빌더 스킬 요청(`userRequest`)** / 목록) `delay_override?` | 파이프라인 실행 결과(action·reply·escalation·guard·**`scheduled_delay_s`·`delay`·`reply_speed`**). `platform:"kakao_biz"` 는 `reply_via:"skill"` 이면 스킬 응답, 아니면 딜러사 아웃바운드로 발송 |
 | `list_escalations` | `status` `platform` `limit` | 에스컬레이션 큐(트리거·라벨·마스킹 원문) |
 | `resolve_escalation` | `escalation_id` `resolution_note` `resolved_by` | 처리 완료 + 대화 연속 카운터 초기화 |
 | `set_auto_reply_mode` | `mode`(auto/off) `reason` | 24시간 자동응답 모드 전환(DB runtime_state, 환경변수보다 우선) |
@@ -102,7 +111,7 @@ talkbridge-mcp/
 
 | 도구 | 입력(핵심) | 출력(핵심) |
 |---|---|---|
-| `set_appointment_goal` | `conversation_id` 또는 `platform`+`user_id`, `title` `date` `time_start` `time_end?` `duration_minutes` `location` `memo` `timezone` `auto_confirm_on_acceptance` | `proposed` 약속 목표 저장(수락 대기) + 수락 감지 예시 |
+| `set_appointment_goal` | `conversation_id` 또는 `platform`+`user_id`, `title` `date` `time_start` `time_end?` `duration_minutes` `location` `memo` `timezone` `auto_confirm_on_acceptance` | `proposed` 약속 목표 저장(수락 대기) + 수락 감지 예시 + `recommended_calendar`(컨셉 추천 제목/장소 템플릿). `title` 을 비우면 현재 컨셉의 추천 일정 제목이 자동으로 채워집니다(예: `🏥 김민수 진료 예약`) |
 | `finalize_appointment` | `appointment_id` 또는 `conversation_id`, `date` `start_time` `end_time` `duration_minutes` `location` `title` `memo` `send_confirmation` `register_calendar` `export_ics` `confirmation_message` `delay_override` | `confirmed` 확정 → `.ics` 생성 → Google Calendar 등록(또는 이벤트 JSON) → 확정 안내 답장(지연·가드 준수) |
 | `list_appointments` | `status` `conversation_id` `platform` `limit` | 약속 목록(시각·장소·캘린더 정보) |
 | `export_calendar_ics` | `appointment_id` 또는 `conversation_id` | 표준 `.ics` 파일 저장 경로·크기·(단건은) 내용. 인자 없으면 확정 약속 전체 |
@@ -123,8 +132,8 @@ talkbridge-mcp/
 6. **쿨다운** — 같은 사용자/스레드에 `TALKBRIDGE_COOLDOWN_SEC`(기본 `0`=없음, 별칭 `TALKBRIDGE_COOLDOWN_S`) 내 재응답 → `skipped_cooldown`. `20`처럼 조이면 동작합니다.
 7. **약속 목표 수락/거절 감지** — `proposed` 약속이 있으면 상대 메시지에서 수락("좋아요", "그때 뵐게요", "오케이 3시에 봬요"…) / 가벼운 거절·망설임("어려워요", "다른 시간", "안 돼요"…) / 명시적 수신거부("연락하지 마세요", "관심 없어요"…)를 감지.
    - 수락 → 즉시 **확정**(`appointment_confirmed`): `.ics` 생성 · Google Calendar 등록(가능 시) · 확정 안내 답장(랜덤 지연).
-   - 첫 거절/망설임 + `charming` → **대안 날짜·장소를 제시하며 다시 클로징**(`appointment_declined_followup`, 프리셋 `decline_followup` — 제안 날짜 기준 +1일/+3일 등 대안과 다른 장소 제안, 목표 `proposed` 유지).
-   - 두 번째 거절·`friendly` 톤·명시적 수신거부 → **매너 있게 물러나는 답장**(`appointment_declined`, `decline_reply`, 수신거부는 `appointment_goal_opted_out`). 강한 욕설·환불·분쟁 등 트리거가 함께면 밀당 없이 9) 에스컬레이션으로.
+   - 첫 거절/망설임 + 적극 클로징 프리셋(`charming` · `sales` · `flirt` · `my_style`) → **대안 날짜·장소를 제시하며 다시 클로징**(`appointment_declined_followup`, 프리셋 `decline_followup` — 제안 날짜 기준 +1일/+3일 등 대안과 다른 장소 제안, 목표 `proposed` 유지).
+   - 두 번째 거절·`friendly` · `clinic` · `shop` 톤·명시적 수신거부 → **매너 있게 물러나는 답장**(`appointment_declined`, `decline_reply`, 수신거부는 `appointment_goal_opted_out`). 강한 욕설·환불·분쟁 등 트리거가 함께면 밀당 없이 9) 에스컬레이션으로.
 8. **연속 미답변** — 마지막 발신 이후 수신이 `TALKBRIDGE_UNANSWERED_ESCALATE_AFTER`(기본 3)건 이상 → `unanswered_streak` 에스컬레이션.
 9. **에스컬레이션 트리거** — 아래 중 하나면 자동응답 대신 **에스컬레이션 큐 적재 + 안내 답장**(`TALKBRIDGE_ESCALATION_ACK_ENABLED`):
    - `refund` 환불/반품/결제취소, `payment_error` 결제오류·이중결제, `dispute` 분쟁·법적 언급
@@ -142,9 +151,28 @@ talkbridge-mcp/
 
 ---
 
-## 4. `charming` — 꼬시는 말투(설레는 세일즈 클로징) 톤 프리셋
+## 4. 실전 컨셉 프리셋 — `charming`(세일즈) · `friendly` · `clinic` · `shop` · `flirt` · `sales` · `my_style`
 
-기본 페르소나(`persona_id="default"`)는 **`tone_preset="charming"`** 입니다.
+기본 페르소나(`persona_id="default"`)는 **`tone_preset="charming"`** 입니다. `list_concept_presets` 로 전체 프리셋(시스템 프롬프트·추천 캘린더 제목/장소 템플릿·시뮬레이터 시나리오 예시)을 볼 수 있습니다.
+
+| 프리셋 ID | 이름 | 핵심 흐름 | 추천 캘린더 제목 템플릿 | 거절 시 |
+|---|---|---|---|---|
+| `charming` / `sales` | 💼 적극 세일즈 클로징 | 고객 호감 → 상담·미팅·계약 약속 클로징, 첫 망설임엔 대안 제시 | `💼 {name} 상담·미팅` · `{place}` | 첫 거절 대안 제시(`push_on_decline: true`) |
+| `friendly` | 😊 친근한 일상 응대 | 부담 없이 편안한 톤, 사실 위주 안내 | `😊 {name} 약속` · `{place}` | 정중히 물러남 |
+| `clinic` | 🏥 병원·클리닉 예약 | 진료과/원장님·가능 시간 안내 → 초진/재진 확인 → 증상·희망일 수집 → 예약 확정·캘린더 등록 (응급 증상은 119/응급실 안내, 진단·처방 단정 금지) | `🏥 {name} 진료 예약` · `{place} (진료과·원장님 확인)` | 정중히 물러남 |
+| `shop` | 💇 샵·매장 예약 | 헤어·네일·피부·필라테스 등 시술/코스 선택 → 노쇼 방지 안내 → 날짜·시간 예약 클로징 | `💇 {name} 시술 예약` · `{place} (시술·코스 확인)` | 정중히 물러남 |
+| `flirt` | 💘 바람둥이 / 연애·썸 | 재치 있는 밀당, 상대 반응에 맞춘 텐션 조절, 자연스럽게 데이트 날짜·장소 약속 (과한 성적 표현·집착 금지) | `💘 {name} 데이트` · `{place} (분위기 좋은 곳)` | 첫 거절 대안 제시(`push_on_decline: true`) |
+| `my_style` | 🎨 내 말투 복제 | 말투 지문 + Few-shot 으로 내 실제 말투 그대로 | `🗓 {name} 약속` · `{place}` | 첫 거절 대안 제시 |
+
+각 프리셋에는 ① 시스템 프롬프트(`system_prompt_suffix` — LLM 프롬프트에 자동 주입) ② 추천 캘린더 일정 제목/장소 템플릿(`calendar_title_template` · `calendar_location_template` · `calendar_place_hint`) ③ 시뮬레이터 테스트 시나리오 예시(`scenario_examples`, 예: clinic `"재진인데 다음 주 화요일 오전은 되나요?"`, shop `"헤어 커트랑 염색 같이 하고 싶어요"`, flirt `"이번 주말에 시간 돼요?"`) ④ 확정·거절·폴백 문구가 함께 들어 있습니다. `set_appointment_goal` 에서 `title` 을 비우면 컨셉 추천 제목이 자동으로 채워집니다.
+
+```
+configure_persona(tone_preset="clinic")   # 🏥 병원·클리닉 예약 컨셉으로 전환
+list_concept_presets()                    # 7종 프리셋의 프롬프트·템플릿·시나리오 예시
+```
+
+### 4-1. `charming` — 꼬시는 말투(설레는 세일즈 클로징)
+
 딱딱한 CS/비서 말투가 아니라, **판매자·영업자·컨설턴트가 고객에게 부담 없이 호감을 사고 자연스럽게 상담·방문·미팅 약속으로 클로징하는 대화체**입니다.
 
 - **기본 문구**: 가벼운 공감·칭찬·위트 + 장난스러운 질문으로 티키타카 → 타이밍을 봐서 일정·장소 제안.
@@ -152,7 +180,8 @@ talkbridge-mcp/
 - **LLM 시스템 프롬프트**에 `[톤 지침 — charming 꼬시는 말투(적극 세일즈 클로징)]` 과 `[응대 원칙]` 이 자동으로 붙습니다.
 - **약속 확정 · 거절 문구**도 프리셋이 정합니다: 확정 "약속 확정이에요! 🎉 {date} {time}, {location}에서 뵙기로 해요. … 설레는 마음으로 기다릴게요!", 첫 거절 대안 제시 "아, 그날은 어려우시군요 😊 그럼 12월 25일 (금)이나 12월 27일 (일) 중에 편하신 날 어때요? 장소도 편하신 곳으로 바꿔 드릴게요 (스타벅스 말고 다른 곳도 괜찮아요). 제가 좋은 자리로 준비해 둘게요, 어떤 날이 좋으세요? 😉", 물러서기 "아, 알겠습니다! 그럼 여기서는 제가 더 조르지 않을게요 😊 편하실 때 말씀 주시면 제가 맞춰서 다시 잡아 드릴게요."
 - **적극 세일즈 모드(기본)**: 첫 망설임·거절에는 대안 날짜·장소를 제시하며 밀당·클로징(`appointment_declined_followup`), 명시적 수신거부·강한 욕설에는 즉시 매너 있게 물러남 · 과한 성적 표현·성적 암시 금지 · 개인정보 요구 금지.
-- `friendly` 프리셋도 있습니다(정중·간결한 일반 상담 말투, 장식 없음 — 첫 거절에 바로 물러남).
+- `friendly` 프리셋도 있습니다(😊 친근한 일상 응대 — 정중·간결한 일반 상담 말투, 장식 없음 — 첫 거절에 바로 물러남).
+- `sales` 는 `charming` 과 같은 동작의 영업자용 이름이고, `clinic` · `shop` · `flirt` 는 위 표의 컨셉 프리셋입니다.
 - `my_style` 프리셋 + **내 말투 복제(Style Clone)** — `learn_style_profile(samples=…)` 로 평소 카톡·문자·DM 문장 10~30줄에서 말투 지문(`style_profile`)과 Few-shot 예시 5~10개를 뽑아 `personas` 테이블(`style_profile_json`·`few_shot_json`)에 저장합니다.
   - 추출: 평균 문장 길이 · 종결어미(`~요`/`~죠`/`~용`/`~음`/`~함`/반말) · 격식(존댓말/반말/혼합) · 웃음(`ㅋㅋ`/`ㅎㅎ`/`ㅠㅠ` …) 빈도 · 이모지 · 추임새·자주 쓰는 어휘 · 문장부호/줄바꿈 습관.
   - 반영: LLM 시스템 프롬프트에 `[말투 지문 — 내 말투 복제(Style Clone)]` + `[실제 대화 예시 — Few-shot]` 자동 주입. **LLM 키가 없는 템플릿 폴백에서도** 종결어미(`~용` 등)·`ㅋㅋ`·이모지·추임새가 답장에 반영됩니다(`style_applied`).
@@ -285,6 +314,7 @@ TALKBRIDGE_AUTH_TOKEN=... python -m talkbridge_mcp.server --transport streamable
 #   POST /mcp              (Authorization: Bearer <TALKBRIDGE_AUTH_TOKEN>)
 #   POST /webhooks/line    (X-Line-Signature — 웹훅은 Bearer 예외)
 #   GET|POST /webhooks/x   (CRC 챌린지 / x-twitter-webhooks-signature)
+#   POST /webhook/kakao    (카카오 i 오픈빌더 스킬 서버 — 별칭 /webhooks/kakao, 선택 X-TalkBridge-Secret 헤더)
 ```
 
 ### LINE 웹훅 설정
@@ -297,10 +327,20 @@ TALKBRIDGE_AUTH_TOKEN=... python -m talkbridge_mcp.server --transport streamable
 2. 웹훅(Account Activity): URL `https://<도메인>/webhooks/x` — GET `?crc_token=` 에 `{"response_token":"sha256=..."}`, POST 는 `x-twitter-webhooks-signature` 검증 후 백그라운드 처리.
 3. 웹훅 없이도 `worker` 가 `/2/users/:id/mentions` 와 `/2/dm_events` 를 폴링합니다(`TALKBRIDGE_X_BOT_USER_ID` 필요).
 
+### 카카오톡 비즈니스 연결 (오픈빌더 스킬 + 상담톡/알림톡)
+
+> ⚠️ **일반 개인 카카오톡 계정은 연결할 수 없습니다** — 카카오 공개 API 가 없고 약관상 봇·자동화가 금지되어 있어요. **사업자(카카오 비즈니스) 카카오톡 채널**이 필요합니다.
+
+1. **채널·봇 준비**: 카카오 비즈니스 센터에서 카카오톡 채널을 만들고, 카카오 i 오픈빌더에서 봇을 생성한 뒤 채널에 연결합니다.
+2. **스킬 서버 등록**: 오픈빌더 스킬 URL 에 `https://<도메인>/webhook/kakao` 를 등록하고, 블록의 대화(발화)에 스킬을 연결합니다. `.env` 에 `TALKBRIDGE_KAKAO_BOT_ID`(또는 `CHANNEL_ID`) · `TALKBRIDGE_ENABLE_LIVE=1` 을 설정하면 스킬 요청에 동기로 오픈빌더 스킬 응답(v2.0: `simpleText` + `quickReplies`)을 돌려줍니다 — **이 응답 본문이 곧 사용자에게 보이는 답장**입니다(5초 이내, 딜러사 키 없이 동작).
+3. **아웃바운드(선택) — 상담톡·알림톡**: 딜러사(Solapi / NHN Cloud / Bizmsg / 범용 REST)와 계약해 발신 프로필 키·템플릿 코드를 받은 뒤 `TALKBRIDGE_KAKAO_PROVIDER` · `API_KEY` · `API_SECRET` · `SENDER_KEY` · `SENDER_PHONE` · `TEMPLATE_CODE` 를 설정합니다. 범용 REST 는 `TALKBRIDGE_KAKAO_BASE_URL` 에 엔드포인트를 넣습니다.
+4. **동작**: 수신 스킬 요청은 `platform="kakao_biz"`·`reply_via="skill"` 이벤트로 정규화되어 LINE·X 와 같은 파이프라인(FAQ·LLM·약속·에스컬레이션·가드)을 탑니다. `TALKBRIDGE_ENABLE_LIVE=0`(기본)이면 스킬 응답에 `[DRY-RUN 미리보기]` 문구를 붙여 실제 답장 대신 미리보기만 돌려줍니다. 킬 스위치가 켜지면 503(오픈빌더가 스킬 오류로 처리)을 돌려줍니다.
+5. **보안(선택)**: `TALKBRIDGE_KAKAO_WEBHOOK_SECRET` 을 설정하면 요청 헤더 `X-TalkBridge-Secret` 이 일치해야 스킬 요청을 처리합니다.
+
 ### Docker
 
 ```bash
-docker build -t talkbridge-mcp:0.1.0 .
+docker build -t talkbridge-mcp:0.2.0 .
 # 또는 두 서비스(MCP 서버 + 워커)를 함께
 cp .env.example .env && docker compose up -d --build
 ```
@@ -313,9 +353,10 @@ cp .env.example .env && docker compose up -d --build
 |---|---|
 | LINE | `TALKBRIDGE_LINE_CHANNEL_ACCESS_TOKEN` · `LINE_CHANNEL_SECRET` · `LINE_BASE_URL` |
 | X | `X_BEARER_TOKEN` · `X_CONSUMER_KEY` · `X_CONSUMER_SECRET` · `X_ACCESS_TOKEN` · `X_ACCESS_TOKEN_SECRET` · `X_BOT_USER_ID` · `X_BOT_USERNAME` · `X_API_BASE` · `X_AUTH_MODE(auto/bearer/oauth1)` |
+| 카카오톡 비즈니스 | `KAKAO_BOT_ID` · `KAKAO_CHANNEL_ID` · `KAKAO_PROVIDER(solapi/nhn/bizmsg/generic)` · `KAKAO_API_KEY` · `KAKAO_API_SECRET` · `KAKAO_SENDER_KEY` · `KAKAO_SENDER_PHONE` · `KAKAO_TEMPLATE_CODE` · `KAKAO_BASE_URL` · `KAKAO_WEBHOOK_SECRET` (스킬 서버 `/webhook/kakao`, 개인 카톡 불가·사업자 채널 전용) |
 | LLM(선택) | `OPENAI_API_KEY` · `OPENAI_MODEL` · `OPENAI_BASE_URL` · `GEMINI_API_KEY` · `GEMINI_MODEL` · `GEMINI_BASE_URL` · `LLM_PROVIDER(auto/openai/gemini/off)` · `LLM_TIMEOUT` |
 | 안전 게이트 | `ENABLE_LIVE=0` · `AUTO_REPLY=1` · `KILL_SWITCH=0` · `STOP_FILE` · `OFFLINE=0` · `X_DAILY_BUDGET_USD=50.00`(0=무제한) · `MAX_CONSECUTIVE_AUTO_REPLIES=0`(0=무제한, 별칭 `MAX_CONSECUTIVE_BOT_REPLIES`) · `MAX_AUTO_REPLIES_PER_USER_PER_DAY=0`(0=무제한) · `COOLDOWN_SEC=0`(0=없음, 별칭 `COOLDOWN_S`) · `UNANSWERED_ESCALATE_AFTER=3` · `ESCALATION_ACK_ENABLED=1` · `ESCALATE_ON_NO_FAQ=1` |
-| 랜덤 지연 | `X_DELAY_MIN_S=5.0` · `X_DELAY_MAX_S=25.0` · `LINE_DELAY_MIN_S=1.5` · `LINE_DELAY_MAX_S=8.0` · `TYPING_CPS=12.0` · `LINE_REPLY_TOKEN_SAFE_MAX_S=20.0` · `TEST_NO_SLEEP=0` |
+| 랜덤 지연 | `X_DELAY_MIN_S=5.0` · `X_DELAY_MAX_S=25.0` · `LINE_DELAY_MIN_S=1.5` · `LINE_DELAY_MAX_S=8.0` · `KAKAO_DELAY_MIN_S=0.5` · `KAKAO_DELAY_MAX_S=2.5` · `TYPING_CPS=12.0` · `LINE_REPLY_TOKEN_SAFE_MAX_S=20.0` · `TEST_NO_SLEEP=0` |
 | 약속·캘린더·보고서 | `GOOGLE_CALENDAR_ACCESS_TOKEN` · `GOOGLE_CALENDAR_REFRESH_TOKEN` · `GOOGLE_CALENDAR_CLIENT_ID` · `GOOGLE_CALENDAR_CLIENT_SECRET` · `GOOGLE_CALENDAR_CREDENTIALS` · `GOOGLE_CALENDAR_ID=primary` · `GOOGLE_CALENDAR_API_BASE` · `GOOGLE_CALENDAR_TOKEN_URI` · `ICS_DIR=./data/calendar` · `REPORTS_DIR=./reports` |
 | 저장소·호스팅 | `DB_PATH=./data/talkbridge.db` · `SEED_SAMPLE=1` · `TRANSPORT=stdio` · `HOST` · `PORT` · `AUTH_TOKEN` · `ALLOWED_HOSTS` · `WATCH_INTERVAL_SEC=300` · `HTTP_TIMEOUT=15` |
 
@@ -329,7 +370,7 @@ cp .env.example .env && docker compose up -d --build
 ## 9. 테스트 · 검증
 
 ```bash
-python -m pytest           # 108 tests
+python -m pytest           # 121 tests
 ```
 
 | 파일 | 검증 내용 |
@@ -337,19 +378,21 @@ python -m pytest           # 108 tests
 | `tests/test_style_clone.py` | 내 말투 복제(Style Clone) — 샘플 줄 정리 · 말투 지문 추출(평균 문장 길이·종결어미·격식·ㅋㅋ/ㅎㅎ·이모지·추임새·문장부호) · 반말/`~용` 종결어미 · Few-shot 5~10개 · LLM 프롬프트 블록 주입 · 템플릿 폴백 반영(`ㅋㅋ`·이모지·`~용`) · `personas` 테이블 저장 · `simulate_reply` 말투 반영 · 채널 페르소나·오류 검증 |
 | `tests/test_delay.py` | 플랫폼별 `[min,max]` 랜덤 지연 범위 · 글자수 가산·클램프 · `TYPING_CPS` · override(0/고정) · LINE replyToken 안전 상한(기본 범위는 항상 reply, 60초 범위에서는 초과분만 push 폴백) · `TEST_NO_SLEEP` 시 sleep 미호출 / 해제 시 sleep 호출 · 페르소나 속도 프로파일 · 경계 반전 보정 |
 | `tests/test_line_adapter.py` | `X-Line-Signature` HMAC-SHA256 검증(정상·변조·시크릿 불일치·빈 값) · 웹훅 파싱(텍스트·follow·스티커/그룹) · reply/push 모의 HTTP(URL·Bearer·본문·5000자 절단) · replyToken 우선 + push 폴백 · 자격증명 미설정/오류 |
+| `tests/test_kakao_adapter.py` | **카카오톡 비즈니스** — 오픈빌더 스킬 요청 파싱(`userRequest.utterance`·`reply_via:"skill"`·`plusfriendUserKey` 폴백) · 스킬 응답 v2.0(`simpleText`·`quickReplies` 14자 절단·1000자 절단·`data`) · 공유 비밀 헤더 · 딜러사 요청 빌더 4종(Solapi HMAC 헤더·NHN `X-Secret-Key`·Bizmsg Bearer·generic) · 모의 HTTP 발송/오류 · `/webhook/kakao` 드라이런 기본(`[DRY-RUN 미리보기]`)·라이브 스킬 응답·킬 스위치 503·자동응답 OFF·시크릿 401·JSON 오류 400 · 스킬 응답 vs 딜러사 아웃바운드 · 컨셉 프리셋 7종(프롬프트·캘린더 템플릿·시나리오) · `get_channel_status`·`list_concept_presets` · 컨셉별 거절 동작(clinic/shop 물러남 vs sales/flirt 대안 제시) · 추천 캘린더 제목 자동 채움 |
 | `tests/test_x_adapter.py` | 크레딧 단가표 · OAuth 1.0a 헤더 구조·결정성·RFC 5849 독립 재계산 일치·쿼리 포함 · Bearer/OAuth1 선택(auto/bearer/oauth1) · 샘플/Account Activity 파싱(자기 메시지 `is_self`) · 멘션/DM 조회·답글/DM 발송 모의 HTTP · CRC·웹훅 서명 |
 | `tests/test_guard.py` | PII(이메일·전화·주민번호·카드) 마스킹 & 오탐 없음 · 욕설·금칙어 마스킹 · 환불/결제오류/분쟁/욕설/금칙어/PII 트리거 · 발신 정리 · 약속 수락/거절 감지(가벼운 거절 `soft_decline` vs 명시적 수신거부 `opt_out`) · 킬 스위치(env·STOP·DB) · 쿨다운 |
 | `tests/test_persona_faq.py` | 기본 페르소나(`charming`) 시드 · 톤 프리셋 전환(charming/friendly/my_style)·직접 지정 우선·검증 오류 · 적극 세일즈 클로징 지침 · 거절 대안 문구(`decline_followup_text`) · my_style 말투 지문 프롬프트 주입 · 속도 프로파일 적용/채널별 분리/리셋 · FAQ 검증·매칭(키워드·정규식·우선순위·platform·requires_human) · FAQ charming 스타일링 vs friendly · LLM(OpenAI·Gemini 모의 HTTP·오류 폴백) · 확정/거절 문구 |
 | `tests/test_engine.py` | 상태·샘플 대화·히스토리 · 적극 세일즈 기본값(연속 상한·일일 상한·쿨다운 0=무제한, X 예산 $50, 별칭 env) · FAQ 드라이런 응답(톤·지연) · 중복/자기/비텍스트/미지원 무시 · follow 인사 · FAQ 미매칭·requires_human 에스컬레이션 · LINE 라이브(reply·push·긴 지연 push 폴백) · X 멘션·DM 라이브 + 비용 원장($0.010/$0.015) · 드라이런 무비용 · 환불/결제오류/PII/분쟁/욕설/금칙어 에스컬레이션·ack·재사용·해결 · 연속 미답변 · 연속 상한·쿨다운·일일 상한(env 로 조였을 때) · 킬 스위치 3종 · 모드 on/off · X 일일 예산 상한·0=무제한 · 첫 거절 대안 제시 → 두 번째 거절 물러서기 · 수신거부·욕설 비밀당 · friendly 즉시 물러서기 · 말투 복제(`learn_style_profile`/`clone_my_style`) → `simulate_reply` 반영·LLM 프롬프트 주입 · `simulate_reply` 순수성·톤·지연·루프 가드 예측 · 운영자 `send_reply`(드라이런/라이브 LINE push·X 답글) · 비용 리포트 집계 · 진단 · 이벤트 입력 형태(LINE 웹훅·X 샘플·JSON·목록) |
 | `tests/test_appointments_calendar.py` | 목표 검증·생성·갱신 · **E2E**: 목표 → FAQ 대화 → 수락 감지 → 확정 → `.ics` 내용 검증(DTSTART/DTEND Asia/Seoul·SUMMARY·LOCATION·UID·VALARM·CRLF·folding ≤75옥텟) → Google Calendar 모의 HTTP 등록(Bearer·요청 본문·event_id/htmlLink 저장) → 확정 답장(charming·replyToken) → `export_calendar_ics`·`list_appointments` → `summarize_conversation_report` Markdown 내용·경로 검증 · Google 미설정 `.ics`+이벤트 JSON 대체 · 드라이런 시 Google 미호출 · refresh token 흐름·캐시 · 첫 거절 대안 제시 → 두 번째 거절 후 물러나기 → 시간 변경 직접 확정 · 다른 타임존 UTC 표기·이스케이프 |
-| `tests/test_remote_server.py` | `resolve_remote_config` · HTTP 앱 빌드 · `/healthz` 내용 · Bearer 인증(401/200, `/healthz` 예외) · SSE · 무토큰 개방 · DB 장애 시 503 · **`/webhooks/line`**(서명 401·시크릿 미설정 503·JSON 오류 400·정상 200 즉시응답 + 백그라운드 6이벤트 처리·replyToken 답장 6건·**백그라운드 랜덤 지연 sleep 기록 후 reply**) · **`/webhooks/x`**(CRC 503/200/400·서명 401·정상 200 + 백그라운드 처리 + 수신 비용 기록) · CLI HTTP 서버 기동 실연결 |
-| `tests/test_cli.py` | `--check`(도구 22·필수 14·추가 8·샘플 체크·지연 기본값·적극 세일즈 기본값·토큰 비노출) · `--list-tools` · 잘못된 transport · **MCP stdio 실연결**(initialize → tools/list 22개 스키마 → 도구 호출 체인: 상태·조회·simulate·configure_persona 톤/속도·FAQ upsert·말투 복제(`learn_style_profile`/`clone_my_style` → simulate 반영)·process_incoming_event·에스컬레이션·resolve·send_reply·모드·킬 스위치·약속 목표/확정/ICS/보고서·비용·진단·오류 후 생존) · **워커 `--once`**(샘플 4이벤트: dry_run 2·escalated 2·지연 4건 [5,25]·에스컬레이션 3·비용 0, 두 번째 실행 중복 무시 4) · 워커 킬 스위치 차단 · 자동응답 off |
+| `tests/test_remote_server.py` | `resolve_remote_config`(webhook_paths 에 `kakao_biz: /webhook/kakao`) · HTTP 앱 빌드 · `/healthz` 내용(카카오 비즈니스 설정 상태 포함) · Bearer 인증(401/200, `/healthz` 예외) · SSE · 무토큰 개방 · DB 장애 시 503 · **`/webhooks/line`**(서명 401·시크릿 미설정 503·JSON 오류 400·정상 200 즉시응답 + 백그라운드 6이벤트 처리·replyToken 답장 6건·**백그라운드 랜덤 지연 sleep 기록 후 reply**) · **`/webhooks/x`**(CRC 503/200/400·서명 401·정상 200 + 백그라운드 처리 + 수신 비용 기록) · CLI HTTP 서버 기동 실연결 |
+| `tests/test_cli.py` | `--check`(도구 24·필수 14·추가 10·샘플 체크·지연 기본값·적극 세일즈 기본값·토큰 비노출) · `--list-tools` · 잘못된 transport · **MCP stdio 실연결**(initialize → tools/list 24개 스키마 → 도구 호출 체인: 상태·조회·simulate·configure_persona 톤/속도·FAQ upsert·말투 복제(`learn_style_profile`/`clone_my_style` → simulate 반영)·process_incoming_event·에스컬레이션·resolve·send_reply·모드·킬 스위치·약속 목표/확정/ICS/보고서·비용·진단·오류 후 생존) · **워커 `--once`**(샘플 4이벤트: dry_run 2·escalated 2·지연 4건 [5,25]·에스컬레이션 3·비용 0, 두 번째 실행 중복 무시 4) · 워커 킬 스위치 차단 · 자동응답 off |
 
 ---
 
 ## 10. 알려진 한계 · 주의점
 
-- **실 API 미검증**: LINE·X·Google Calendar 어댑터는 모의 HTTP 테스트로만 검증했습니다. 실키로 처음 연결할 때는 `TALKBRIDGE_ENABLE_LIVE=0` 드라이런으로 `get_status`·`simulate_reply`·`process_incoming_event` 를 먼저 확인하고, 그 다음 소수 이벤트로 라이브를 켜세요.
+- **실 API 미검증**: LINE·X·카카오톡 비즈니스(딜러사)·Google Calendar 어댑터는 모의 HTTP 테스트로만 검증했습니다. 실키로 처음 연결할 때는 `TALKBRIDGE_ENABLE_LIVE=0` 드라이런으로 `get_status`·`get_channel_status`·`simulate_reply`·`process_incoming_event` 를 먼저 확인하고, 그 다음 소수 이벤트로 라이브를 켜세요.
+- **카카오톡 비즈니스 한계**: 일반 개인 카카오톡 계정은 공식 API 가 없고 약관상 봇·자동화가 금지되어 연결할 수 없습니다. 사업자 카카오톡 채널(카카오 비즈니스) + 카카오 i 오픈빌더 봇이 필요하고, 상담톡·알림톡 아웃바운드는 딜러사 계약·발신 프로필 키·템플릿 승인이 필요합니다. 오픈빌더 스킬은 5초 응답 제한이 있어 스킬 응답은 지연 없이 즉시 돌려주며, 계산용 지연 범위만 0.5~2.5초로 둡니다. 딜러사 API 규격은 콘솔 버전에 따라 다를 수 있어 `TALKBRIDGE_KAKAO_BASE_URL` 로 덮어쓸 수 있게 했고, 실제 호출 스키마는 계약한 딜러사 문서와 대조해야 합니다.
 - **X 비용**: 단가는 추정치이며 실제 X 요금제(종량/플랜)에 따라 달라집니다. 비용 상한은 예상 단가로 `cost_ledger` 를 기록해 계산하는 **근사 가드**입니다. `worker` 폴링 비용은 응답으로 받은 항목 수 기준으로 기록합니다(호출 전에는 정확한 비용을 알 수 없어 잔액 > 0 일 때만 폴링).
 - **LLM**: 키가 없으면 FAQ + 페르소나 템플릿으로만 동작합니다. LLM 호출 실패는 템플릿 폴백 + `llm_error` 기록으로 흡수하며, LLM 이 만든 문구도 금칙어 마스킹·길이 제한(플랫폼 한도)을 거칩니다. 환불·분쟁 등 트리거는 LLM 호출 전에 걸러집니다.
 - **수락 감지**: 키워드/구문 기반(예: "좋아요", "그때 뵐게요", "어려워요", "다른 시간")입니다. 상대가 다른 시간·장소를 제안하는 복잡한 협상은 자동으로 바꾸지 않으며, 운영자가 `finalize_appointment(..., date/start_time/location)` 로 조정해 확정합니다.
@@ -359,4 +402,4 @@ python -m pytest           # 108 tests
 - **내 말투 복제(Style Clone)**: 말투 지문은 키워드·정규식·휴리스틱 기반이라 문장의 의미까지 이해하지는 않습니다. LLM 키가 있으면 지문+Few-shot 이 시스템 프롬프트에 들어가 자연스럽게 재현되고, LLM 이 없으면 템플릿 폴백에 종결어미(`~용` 등)·`ㅋㅋ`·이모지·추임새를 덧입히는 수준까지 반영됩니다(FAQ 사실·숫자는 바꾸지 않음).
 - **`--check` 와 샘플 시드**: `--check` 는 기본 설정(`TALKBRIDGE_SEED_SAMPLE=1`)에서 샘플 대화/메시지/에스컬레이션 시드까지 확인합니다. 샘플 시드를 끄면 그 항목은 검사에서 제외됩니다.
 - **보안**: 원격 HTTP 모드에서 `TALKBRIDGE_AUTH_TOKEN` 이 비어 있으면 인증 없이 열립니다(로그에 경고). `/webhooks/*` 는 Bearer 예외이지만 LINE 서명(시크릿 미설정 시 503)·X 서명으로 보호됩니다. 킬 스위치·STOP 파일은 파일시스템/DB 접근 권한으로 보호됩니다.
-- **공식 제품 아님**: LINE·X·Google 의 공식 제품이 아니며, 각 플랫폼 약관·자동화 정책·광고 표시 규정을 준수해 사용해야 합니다.
+- **공식 제품 아님**: LINE·X·Kakao·Google 의 공식 제품이 아니며, 각 플랫폼 약관·자동화 정책·광고 표시 규정을 준수해 사용해야 합니다.

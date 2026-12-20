@@ -11,6 +11,8 @@
 플랫폼별 기본 범위 (.env.example · config.py):
   TALKBRIDGE_X_DELAY_MIN_S=5.0     TALKBRIDGE_X_DELAY_MAX_S=25.0
   TALKBRIDGE_LINE_DELAY_MIN_S=1.5  TALKBRIDGE_LINE_DELAY_MAX_S=8.0
+  TALKBRIDGE_KAKAO_DELAY_MIN_S=0.5 TALKBRIDGE_KAKAO_DELAY_MAX_S=2.5
+    → 카카오 i 오픈빌더 스킬은 5초 안에 응답해야 해서 계산 범위를 짧게 두고, 스킬 응답은 즉시 돌려줍니다.
   TALKBRIDGE_TYPING_CPS=12.0
   TALKBRIDGE_LINE_REPLY_TOKEN_SAFE_MAX_S=20.0
     → LINE replyToken 은 유효 시간이 짧습니다(통상 수십 초). 안전 상한(기본 20초)을 넘는
@@ -41,6 +43,9 @@ def _bounds(platform: str, settings: Any, persona: Optional[dict[str, Any]] = No
     if p == "line":
         min_s = float(getattr(settings, "line_delay_min_s", config.DEFAULT_LINE_DELAY_MIN_S))
         max_s = float(getattr(settings, "line_delay_max_s", config.DEFAULT_LINE_DELAY_MAX_S))
+    elif p == "kakao_biz":
+        min_s = float(getattr(settings, "kakao_delay_min_s", config.DEFAULT_KAKAO_DELAY_MIN_S))
+        max_s = float(getattr(settings, "kakao_delay_max_s", config.DEFAULT_KAKAO_DELAY_MAX_S))
     else:
         min_s = float(getattr(settings, "x_delay_min_s", config.DEFAULT_X_DELAY_MIN_S))
         max_s = float(getattr(settings, "x_delay_max_s", config.DEFAULT_X_DELAY_MAX_S))
@@ -95,6 +100,9 @@ def resolve_reply_speed(
         out["line_reply_token_safe_max_s"] = round(safe_max, 3)
         out["reply_path_max_s"] = round(min(max_s, safe_max), 3)
         out["push_fallback_above_s"] = round(safe_max, 3)
+    if p == "kakao_biz":
+        out["openbuilder_skill_timeout_s"] = round(float(getattr(settings, "kakao_skill_timeout_s", config.DEFAULT_KAKAO_SKILL_TIMEOUT_S)), 3)
+        out["skill_reply_immediate"] = True
     return out
 
 

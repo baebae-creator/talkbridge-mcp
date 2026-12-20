@@ -9,6 +9,12 @@
   [2] X (Twitter) API v2
     TALKBRIDGE_X_BEARER_TOKEN (OAuth 2.0) · TALKBRIDGE_X_CONSUMER_KEY / CONSUMER_SECRET /
     ACCESS_TOKEN / ACCESS_TOKEN_SECRET (OAuth 1.0a) · TALKBRIDGE_X_BOT_USER_ID · TALKBRIDGE_X_API_BASE
+  [2-b] 카카오톡 비즈니스 (오픈빌더 스킬 서버 /webhook/kakao + 상담톡·알림톡 딜러사 아웃바운드)
+    TALKBRIDGE_KAKAO_BOT_ID · TALKBRIDGE_KAKAO_CHANNEL_ID · TALKBRIDGE_KAKAO_PROVIDER(solapi|nhn|bizmsg|generic)
+    · TALKBRIDGE_KAKAO_API_KEY · TALKBRIDGE_KAKAO_API_SECRET · TALKBRIDGE_KAKAO_SENDER_KEY
+    · TALKBRIDGE_KAKAO_SENDER_PHONE · TALKBRIDGE_KAKAO_TEMPLATE_CODE · TALKBRIDGE_KAKAO_BASE_URL
+    · TALKBRIDGE_KAKAO_WEBHOOK_SECRET · TALKBRIDGE_KAKAO_DELAY_MIN_S / MAX_S
+    ※ 일반 개인 카카오톡은 연결 불가 — 사업자 카카오톡 채널(카카오 비즈니스) 전용
   [3] 선택 LLM
     TALKBRIDGE_OPENAI_API_KEY / TALKBRIDGE_OPENAI_MODEL / TALKBRIDGE_OPENAI_BASE_URL
     TALKBRIDGE_GEMINI_API_KEY / TALKBRIDGE_GEMINI_MODEL / TALKBRIDGE_GEMINI_BASE_URL
@@ -30,6 +36,7 @@
   [5] 자연스러운 랜덤 응답 지연 (지터 + 타이핑 시간)
     TALKBRIDGE_X_DELAY_MIN_S=5.0 · TALKBRIDGE_X_DELAY_MAX_S=25.0
     TALKBRIDGE_LINE_DELAY_MIN_S=1.5 · TALKBRIDGE_LINE_DELAY_MAX_S=8.0
+    TALKBRIDGE_KAKAO_DELAY_MIN_S=0.5 · TALKBRIDGE_KAKAO_DELAY_MAX_S=2.5 (오픈빌더 스킬은 5초 응답 제한)
     TALKBRIDGE_TYPING_CPS=12.0 (답변 글자 수 기반 가산: 글자수 / CPS)
     TALKBRIDGE_LINE_REPLY_TOKEN_SAFE_MAX_S=20.0 (replyToken 안전 상한 — 초과 시 push 폴백)
     TALKBRIDGE_TEST_NO_SLEEP=0 (1 이면 실제 sleep 생략, 계산값만 기록)
@@ -62,7 +69,8 @@ SAMPLE_DATA_PATH = DATA_DIR / "sample_data.json"
 SAMPLE_EVENTS_PATH = DATA_DIR / "sample_events.json"
 _PROJECT_ROOT_GUESS = PACKAGE_DIR.parent.parent
 
-PLATFORMS = ("line", "x")
+PLATFORMS = ("line", "x", "kakao_biz")
+KAKAO_PROVIDERS = ("solapi", "nhn", "bizmsg", "generic")
 AUTO_REPLY_MODES = ("auto", "off")
 LLM_PROVIDERS = ("auto", "openai", "gemini", "off")
 X_AUTH_MODES = ("auto", "bearer", "oauth1")
@@ -71,6 +79,10 @@ DEFAULT_X_DELAY_MIN_S = 5.0
 DEFAULT_X_DELAY_MAX_S = 25.0
 DEFAULT_LINE_DELAY_MIN_S = 1.5
 DEFAULT_LINE_DELAY_MAX_S = 8.0
+# 카카오톡 비즈니스 — 오픈빌더 스킬은 5초 안에 응답해야 하므로 지연 계산 범위를 짧게 둔다(실제 스킬 응답은 즉시 반환).
+DEFAULT_KAKAO_DELAY_MIN_S = 0.5
+DEFAULT_KAKAO_DELAY_MAX_S = 2.5
+DEFAULT_KAKAO_SKILL_TIMEOUT_S = 5.0
 DEFAULT_TYPING_CPS = 12.0
 DEFAULT_LINE_REPLY_TOKEN_SAFE_MAX_S = 20.0
 
@@ -98,6 +110,7 @@ DEFAULT_USER_AGENT = f"talkbridge-mcp/{__version__} (auto-reply + appointment MC
 
 X_MAX_TWEET_CHARS = 280
 LINE_MAX_TEXT_CHARS = 5000
+KAKAO_MAX_TEXT_CHARS = 1000
 
 _TRUE = {"1", "true", "yes", "on", "y"}
 
@@ -270,6 +283,17 @@ class Settings:
     x_bot_username: str = ""
     x_api_base: str = DEFAULT_X_API_BASE
     x_auth_mode: str = "auto"
+    # [2-b] 카카오톡 비즈니스 (오픈빌더 스킬 서버 + 상담톡/알림톡 딜러사 아웃바운드)
+    kakao_bot_id: str = ""
+    kakao_channel_id: str = ""
+    kakao_provider: str = ""  # "" | solapi | nhn | bizmsg | generic
+    kakao_api_key: str = ""
+    kakao_api_secret: str = ""
+    kakao_sender_key: str = ""
+    kakao_sender_phone: str = ""
+    kakao_template_code: str = ""
+    kakao_base_url: str = ""
+    kakao_webhook_secret: str = ""
     # [3] LLM
     openai_api_key: str = ""
     openai_model: str = DEFAULT_OPENAI_MODEL
@@ -297,6 +321,8 @@ class Settings:
     x_delay_max_s: float = DEFAULT_X_DELAY_MAX_S
     line_delay_min_s: float = DEFAULT_LINE_DELAY_MIN_S
     line_delay_max_s: float = DEFAULT_LINE_DELAY_MAX_S
+    kakao_delay_min_s: float = DEFAULT_KAKAO_DELAY_MIN_S
+    kakao_delay_max_s: float = DEFAULT_KAKAO_DELAY_MAX_S
     typing_cps: float = DEFAULT_TYPING_CPS
     line_reply_token_safe_max_s: float = DEFAULT_LINE_REPLY_TOKEN_SAFE_MAX_S
     test_no_sleep: bool = False
@@ -333,12 +359,34 @@ class Settings:
     def x_configured(self) -> bool:
         return bool(self.x_bearer_token or self.x_oauth1_configured())
 
+    def kakao_skill_configured(self) -> bool:
+        """오픈빌더 스킬 서버용 식별자(봇 ID·채널 ID)가 있는지 — 스킬 응답만 쓸 때는 딜러사 키가 없어도 된다."""
+        return bool(self.kakao_bot_id or self.kakao_channel_id)
+
+    def kakao_outbound_configured(self) -> bool:
+        """상담톡/알림톡 딜러사 아웃바운드 발송 자격증명이 갖춰졌는지."""
+        provider = (self.kakao_provider or "").lower()
+        if provider not in KAKAO_PROVIDERS:
+            return False
+        if not self.kakao_api_key:
+            return False
+        if provider == "generic":
+            return bool(self.kakao_base_url)
+        if provider == "solapi":
+            return bool(self.kakao_api_secret and self.kakao_sender_key)
+        return bool(self.kakao_sender_key and self.kakao_sender_phone)
+
+    def kakao_configured(self) -> bool:
+        return self.kakao_outbound_configured() or self.kakao_skill_configured()
+
     def platform_configured(self, platform: str) -> bool:
         p = str(platform).lower()
         if p == "line":
             return self.line_configured()
         if p == "x":
             return self.x_configured()
+        if p == "kakao_biz":
+            return self.kakao_configured()
         return False
 
     def platform_missing(self, platform: str) -> list[str]:
@@ -349,6 +397,16 @@ class Settings:
             if self.x_bearer_token or self.x_oauth1_configured():
                 return []
             need = [("TALKBRIDGE_X_BEARER_TOKEN (or OAuth1: TALKBRIDGE_X_CONSUMER_KEY/SECRET + ACCESS_TOKEN/SECRET)", "")]
+        elif p == "kakao_biz":
+            if self.kakao_configured():
+                return []
+            need = [
+                (
+                    "TALKBRIDGE_KAKAO_BOT_ID · TALKBRIDGE_KAKAO_CHANNEL_ID (오픈빌더 스킬) 또는 "
+                    "TALKBRIDGE_KAKAO_PROVIDER + TALKBRIDGE_KAKAO_API_KEY + TALKBRIDGE_KAKAO_SENDER_KEY (딜러사 아웃바운드)",
+                    "",
+                )
+            ]
         else:
             return []
         return [name for name, value in need if not value]
@@ -429,6 +487,8 @@ class Settings:
             return "LINE 자격증명 미설정 (TALKBRIDGE_LINE_CHANNEL_ACCESS_TOKEN)"
         if platform == "x" and not self.x_configured():
             return "X API 자격증명 미설정 (TALKBRIDGE_X_BEARER_TOKEN 또는 OAuth 1.0a 4종)"
+        if platform == "kakao_biz" and not self.kakao_configured():
+            return "카카오 비즈니스 자격증명 미설정 (TALKBRIDGE_KAKAO_BOT_ID·CHANNEL_ID 또는 TALKBRIDGE_KAKAO_PROVIDER·API_KEY·SENDER_KEY)"
         return None
 
     def live_ready(self, platform: str | None = None) -> bool:
@@ -451,6 +511,17 @@ class Settings:
                     "bot_user_id_set": bool(self.x_bot_user_id),
                     "auth_mode": self.x_auth_mode,
                     "missing": self.platform_missing("x"),
+                },
+                "kakao_biz": {
+                    "configured": self.kakao_configured(),
+                    "skill_configured": self.kakao_skill_configured(),
+                    "outbound_configured": self.kakao_outbound_configured(),
+                    "provider": (self.kakao_provider or None),
+                    "bot_id_set": bool(self.kakao_bot_id),
+                    "channel_id_set": bool(self.kakao_channel_id),
+                    "sender_key_set": bool(self.kakao_sender_key),
+                    "webhook_secret_set": bool(self.kakao_webhook_secret),
+                    "missing": self.platform_missing("kakao_biz"),
                 },
             },
             "llm": {
@@ -490,6 +561,8 @@ class Settings:
                 "x_delay_max_s": self.x_delay_max_s,
                 "line_delay_min_s": self.line_delay_min_s,
                 "line_delay_max_s": self.line_delay_max_s,
+                "kakao_delay_min_s": self.kakao_delay_min_s,
+                "kakao_delay_max_s": self.kakao_delay_max_s,
                 "typing_cps": self.typing_cps,
                 "line_reply_token_safe_max_s": self.line_reply_token_safe_max_s,
                 "test_no_sleep": self.test_no_sleep,
@@ -545,6 +618,13 @@ def get_settings(env: dict[str, str] | None = None) -> Settings:
         _float(env, "LINE_DELAY_MIN_S", DEFAULT_LINE_DELAY_MIN_S),
         _float(env, "LINE_DELAY_MAX_S", DEFAULT_LINE_DELAY_MAX_S),
     )
+    k_min, k_max = _ordered_bounds(
+        _float(env, "KAKAO_DELAY_MIN_S", DEFAULT_KAKAO_DELAY_MIN_S),
+        _float(env, "KAKAO_DELAY_MAX_S", DEFAULT_KAKAO_DELAY_MAX_S),
+    )
+    kakao_provider = (_raw(env, "KAKAO_PROVIDER") or "").lower()
+    if kakao_provider not in KAKAO_PROVIDERS:
+        kakao_provider = ""
     typing_cps = _float(env, "TYPING_CPS", DEFAULT_TYPING_CPS)
     if typing_cps <= 0:
         typing_cps = DEFAULT_TYPING_CPS
@@ -575,6 +655,16 @@ def get_settings(env: dict[str, str] | None = None) -> Settings:
         x_bot_username=_raw(env, "X_BOT_USERNAME"),
         x_api_base=(_raw(env, "X_API_BASE") or DEFAULT_X_API_BASE).rstrip("/"),
         x_auth_mode=auth_mode,
+        kakao_bot_id=_raw(env, "KAKAO_BOT_ID"),
+        kakao_channel_id=_raw(env, "KAKAO_CHANNEL_ID"),
+        kakao_provider=kakao_provider,
+        kakao_api_key=_raw(env, "KAKAO_API_KEY"),
+        kakao_api_secret=_raw(env, "KAKAO_API_SECRET"),
+        kakao_sender_key=_raw(env, "KAKAO_SENDER_KEY"),
+        kakao_sender_phone=_raw(env, "KAKAO_SENDER_PHONE"),
+        kakao_template_code=_raw(env, "KAKAO_TEMPLATE_CODE"),
+        kakao_base_url=(_raw(env, "KAKAO_BASE_URL") or "").rstrip("/"),
+        kakao_webhook_secret=_raw(env, "KAKAO_WEBHOOK_SECRET"),
         openai_api_key=_raw(env, "OPENAI_API_KEY"),
         openai_model=_raw(env, "OPENAI_MODEL") or DEFAULT_OPENAI_MODEL,
         openai_base_url=(_raw(env, "OPENAI_BASE_URL") or DEFAULT_OPENAI_BASE_URL).rstrip("/"),
@@ -605,6 +695,8 @@ def get_settings(env: dict[str, str] | None = None) -> Settings:
         x_delay_max_s=x_max,
         line_delay_min_s=l_min,
         line_delay_max_s=l_max,
+        kakao_delay_min_s=k_min,
+        kakao_delay_max_s=k_max,
         typing_cps=typing_cps,
         line_reply_token_safe_max_s=safe_max,
         test_no_sleep=_flag(env, "TEST_NO_SLEEP", False),

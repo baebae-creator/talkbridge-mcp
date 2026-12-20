@@ -3,12 +3,15 @@
 - `TALKBRIDGE_TRANSPORT` = stdio(기본) | sse | streamable-http
 - `TALKBRIDGE_HOST` / `TALKBRIDGE_PORT` (기본 127.0.0.1:8000)
 - `TALKBRIDGE_AUTH_TOKEN` 이 비어 있지 않으면 모든 HTTP 요청에
-  `Authorization: Bearer <token>` 헤더를 요구합니다. 예외: `/healthz`, `/webhooks/line`, `/webhooks/x`
-  (웹훅은 Bearer 대신 LINE `X-Line-Signature` / X `x-twitter-webhooks-signature` 서명으로 검증).
+  `Authorization: Bearer <token>` 헤더를 요구합니다. 예외: `/healthz`, `/webhooks/line`, `/webhooks/x`,
+  `/webhook/kakao`(+별칭 `/webhooks/kakao`) (웹훅은 Bearer 대신 LINE `X-Line-Signature` /
+  X `x-twitter-webhooks-signature` 서명, 카카오는 선택적 `X-TalkBridge-Secret` 공유 비밀 헤더로 검증).
 - `TALKBRIDGE_ALLOWED_HOSTS`(쉼표 구분)가 있으면 해당 Host만 허용(DNS 리바인딩 보호).
 - `/healthz` 는 서버·DB·플랫폼 설정·킬 스위치·자동응답 모드·X 예산·응답 속도를 JSON으로 돌려줍니다.
 - `/webhooks/line` — 서명 검증 후 즉시 200 OK, 백그라운드 태스크에서 랜덤 지연 후 replyMessage 발송
   (LINE 플랫폼 타임아웃 회피). `/webhooks/x` — CRC(GET) + 이벤트(POST) 서명 검증 후 백그라운드 처리.
+- `/webhook/kakao` — 카카오 i 오픈빌더 스킬 서버. 스킬 요청(JSON)을 받아 자동응답을 만들고
+  오픈빌더 스킬 응답(v2.0: simpleText + quickReplies)을 5초 안에 동기로 돌려줍니다.
 """
 
 from __future__ import annotations
@@ -34,8 +37,10 @@ SSE_PATH = "/sse"
 SSE_MESSAGE_PATH = "/messages/"
 LINE_WEBHOOK_PATH = "/webhooks/line"
 X_WEBHOOK_PATH = "/webhooks/x"
-WEBHOOK_PATHS = (LINE_WEBHOOK_PATH, X_WEBHOOK_PATH)
-_AUTH_EXEMPT = (HEALTHZ_PATH, LINE_WEBHOOK_PATH, X_WEBHOOK_PATH)
+KAKAO_WEBHOOK_PATH = "/webhook/kakao"
+KAKAO_WEBHOOK_ALIAS_PATH = "/webhooks/kakao"
+WEBHOOK_PATHS = (LINE_WEBHOOK_PATH, X_WEBHOOK_PATH, KAKAO_WEBHOOK_PATH, KAKAO_WEBHOOK_ALIAS_PATH)
+_AUTH_EXEMPT = (HEALTHZ_PATH, LINE_WEBHOOK_PATH, X_WEBHOOK_PATH, KAKAO_WEBHOOK_PATH, KAKAO_WEBHOOK_ALIAS_PATH)
 
 _RUNTIME: dict[str, Any] = {
     "transport": "stdio",
@@ -113,7 +118,7 @@ def resolve_remote_config(
         "healthz_path": HEALTHZ_PATH,
         "endpoint": endpoint,
         "sse_message_path": message_path,
-        "webhook_paths": {"line": LINE_WEBHOOK_PATH, "x": X_WEBHOOK_PATH},
+        "webhook_paths": {"line": LINE_WEBHOOK_PATH, "x": X_WEBHOOK_PATH, "kakao_biz": KAKAO_WEBHOOK_PATH},
     }
 
 
@@ -143,7 +148,7 @@ def health_payload(
         "transport": transport,
         "auth_enabled": bool(auth_enabled),
         "healthz_path": HEALTHZ_PATH,
-        "webhook_paths": {"line": LINE_WEBHOOK_PATH, "x": X_WEBHOOK_PATH},
+        "webhook_paths": {"line": LINE_WEBHOOK_PATH, "x": X_WEBHOOK_PATH, "kakao_biz": KAKAO_WEBHOOK_PATH},
         "live_ready": settings.live_ready(),
     }
     started_epoch = runtime.get("started_at_epoch")
@@ -167,6 +172,14 @@ def health_payload(
                     "configured": settings.x_configured(),
                     "webhook_secret_set": bool(settings.x_consumer_secret),
                     "bot_user_id_set": bool(settings.x_bot_user_id),
+                },
+                "kakao_biz": {
+                    "configured": settings.kakao_configured(),
+                    "skill_configured": settings.kakao_skill_configured(),
+                    "outbound_configured": settings.kakao_outbound_configured(),
+                    "provider": settings.kakao_provider or None,
+                    "webhook_path": KAKAO_WEBHOOK_PATH,
+                    "webhook_secret_set": bool(settings.kakao_webhook_secret),
                 },
             },
             "llm_provider": settings.llm_provider(),
@@ -285,6 +298,117 @@ def x_crc_response(crc_token: str, settings: config.Settings | None = None) -> t
     if not str(crc_token or "").strip():
         return 400, {"ok": False, "error": "MissingCrcToken", "message": "crc_token 쿼리가 필요합니다."}
     return 200, {"response_token": x_adapter.crc_response(settings.x_consumer_secret, crc_token)}
+
+
+def prepare_kakao_webhook(body: bytes, secret_header: str = "", settings: config.Settings | None = None) -> tuple[int, dict[str, Any], list[dict[str, Any]]]:
+    """카카오 i 오픈빌더 스킬 요청 검증 → (HTTP 상태, 요약/오류 JSON, 정규화 이벤트 목록).
+
+    TALKBRIDGE_KAKAO_WEBHOOK_SECRET 이 설정돼 있으면 X-TalkBridge-Secret 헤더가 일치해야 합니다(선택).
+    오픈빌더는 스킬 응답을 5초 안에 받아야 하므로, 이 함수 뒤 handle_kakao_skill 이 동기로 스킬 응답을 돌려줍니다.
+    """
+    from .adapters import kakao as kakao_adapter
+
+    settings = settings or config.get_settings()
+    if settings.kakao_webhook_secret:
+        if not kakao_adapter.verify_webhook_secret(settings.kakao_webhook_secret, secret_header):
+            return 401, {"ok": False, "error": "InvalidSecret", "message": "X-TalkBridge-Secret 헤더 검증 실패"}, []
+    try:
+        payload = json.loads((body or b"{}").decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return 400, {"ok": False, "error": "InvalidJson", "message": "요청 본문이 JSON 이 아닙니다."}, []
+    events = kakao_adapter.parse_webhook(payload)
+    if not events:
+        return (
+            400,
+            {"ok": False, "error": "InvalidSkillRequest", "message": "카카오 i 오픈빌더 스킬 요청(userRequest.utterance)이 아닙니다."},
+            [],
+        )
+    view = [
+        {
+            "event_id": e.get("event_id") or None,
+            "event_type": e.get("event_type"),
+            "user_id": e.get("user_id"),
+            "is_text": e.get("is_text"),
+            "reply_via": e.get("reply_via"),
+            "bot_id": e.get("bot_id") or None,
+            "intent_id": e.get("intent_id") or None,
+        }
+        for e in events
+    ]
+    return 200, {"ok": True, "platform": "kakao_biz", "accepted": len(events), "processing": "sync_skill_response", "events": view}, events
+
+
+def handle_kakao_skill(
+    body: bytes,
+    secret_header: str = "",
+    settings: config.Settings | None = None,
+    delay_override: float | None = 0.0,
+) -> tuple[int, dict[str, Any]]:
+    """오픈빌더 스킬 요청 1건을 처리해 오픈빌더 스킬 응답(v2.0)을 돌려준다.
+
+    - 정상: 200 + {"version":"2.0","template":{"outputs":[{"simpleText":{"text":"..."}}], "quickReplies":[...]}}
+    - 드라이런(TALKBRIDGE_ENABLE_LIVE=0 등): 미리보기 문구에 [DRY-RUN] 표시를 붙여 응답(실제 발송 안 함을 명시)
+    - 킬 스위치: 503 (오픈빌더가 스킬 오류로 처리해 블록의 실패 메시지를 보여 줌)
+    """
+    from . import db, engine as engine_mod, persona as persona_mod
+    from .adapters import kakao as kakao_adapter
+
+    settings = settings or config.get_settings()
+    status, prep, events = prepare_kakao_webhook(body, secret_header, settings)
+    if status != 200 or not events:
+        return status, prep
+    event = events[0]
+    if not event.get("text"):
+        return 200, kakao_adapter.build_skill_response("텍스트로 말씀해 주시면 더 정확하게 도와드릴 수 있어요 🙂")
+
+    try:
+        with db.session(settings.db_path, settings) as conn:
+            persona = persona_mod.resolve_persona(conn, "kakao_biz")
+            res = engine_mod.process_incoming_event(conn, settings, event, delay_override=delay_override, source="webhook")
+            preset = persona_mod.get_tone_preset(persona.get("tone_preset"))
+    except Exception as exc:  # noqa: BLE001 - 오픈빌더에는 항상 JSON 으로 답한다
+        logger.exception("카카오 스킬 처리 실패: %s", exc)
+        return 500, {"ok": False, "error": type(exc).__name__, "message": str(exc)[:300]}
+
+    action = str(res.get("action") or "")
+    send = res.get("send") or {}
+    send_status = str(send.get("status") or "")
+    reply_view = res.get("reply") or {}
+    reply_text = str(reply_view.get("text") or "")
+
+    if action == "blocked" or send_status in ("blocked_kill_switch", "blocked_budget") or res.get("reason") == "kill_switch":
+        return 503, {"ok": False, "error": "Blocked", "message": res.get("reason") or send.get("blocked_reason") or "자동응답이 차단되어 있습니다."}
+    if action == "failed":
+        return 503, {"ok": False, "error": "SendFailed", "message": send.get("error") or "응답 생성 실패"}
+    if action == "skipped" or not reply_text:
+        if res.get("reason") == "auto_reply_mode_off":
+            return 200, kakao_adapter.build_skill_response("지금은 자동응답이 잠시 꺼져 있어요. 메시지는 저장해 두었고, 확인 후 답변드릴게요.")
+        if action == "ignored" and res.get("reason") == "non_text_message":
+            return 200, kakao_adapter.build_skill_response("텍스트로 말씀해 주시면 더 정확하게 도와드릴 수 있어요 🙂")
+        if action == "ignored":
+            return 200, kakao_adapter.build_skill_response("확인하고 있어요. 잠시만 기다려 주세요!")
+        return 200, kakao_adapter.build_skill_response(str(preset.get("fallback_reply") or "확인 후 안내드리겠습니다."))
+
+    dry_run = send_status == "dry_run" or action == "dry_run"
+    text = reply_text
+    if dry_run:
+        text = f"[DRY-RUN 미리보기] {reply_text}\n— TALKBRIDGE_ENABLE_LIVE=1 로 켜면 이 답장이 그대로 전송됩니다."
+    quick: list[str] = []
+    if not dry_run and action not in ("escalated",):
+        quick = [str(x) for x in (preset.get("scenario_examples") or [])][:4]
+    data = {
+        "talkbridge": {
+            "platform": "kakao_biz",
+            "conversation_id": res.get("conversation_id"),
+            "action": action,
+            "send_status": send_status or None,
+            "channel": send.get("channel") or "kakao_skill",
+            "tone_preset": preset.get("preset_id"),
+            "dry_run": dry_run,
+            "escalated": action == "escalated",
+        }
+    }
+    return 200, kakao_adapter.build_skill_response(text, quick_replies=quick, data=data)
 
 
 def process_events_bg(events: list[dict[str, Any]], settings: config.Settings | None = None, delay_override: float | None = None) -> dict[str, Any]:

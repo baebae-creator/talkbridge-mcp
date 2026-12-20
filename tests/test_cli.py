@@ -37,10 +37,10 @@ def test_cli_check_and_list_tools(tmp_path):
     assert res.returncode == 0, res.stderr[-1000:]
     data = json.loads(res.stdout)
     assert data["ok"] is True
-    assert data["server"] == "talkbridge-mcp" and data["version"] == "0.1.0"
-    assert data["tool_count"] == 22 and data["required_count"] == 14 and data["extra_count"] == 8
+    assert data["server"] == "talkbridge-mcp" and data["version"] == "0.2.0"
+    assert data["tool_count"] == 24 and data["required_count"] == 14 and data["extra_count"] == 10
     assert data["missing_required_tools"] == []
-    assert set(data["extra_tools"]) == {"get_talkbridge_status", "set_appointment_goal", "finalize_appointment", "list_appointments", "export_calendar_ics", "summarize_conversation_report", "learn_style_profile", "clone_my_style"}
+    assert set(data["extra_tools"]) == {"get_talkbridge_status", "get_channel_status", "list_concept_presets", "set_appointment_goal", "finalize_appointment", "list_appointments", "export_calendar_ics", "summarize_conversation_report", "learn_style_profile", "clone_my_style"}
     assert data["sample"]["ok"] is True and all(data["sample"]["checks"].values())
     assert data["sample"]["sample_line_events"] == 6 and data["sample"]["sample_x_events"] == 4
     assert data["sample"]["sample_conversations"] == 3 and data["sample"]["sample_messages"] == 6
@@ -61,13 +61,13 @@ def test_cli_check_and_list_tools(tmp_path):
     res2 = subprocess.run([sys.executable, "-m", "talkbridge_mcp.server", "--list-tools"], cwd=str(tmp_path), env=env, capture_output=True, text=True, timeout=60)
     assert res2.returncode == 0
     tools = json.loads(res2.stdout)["tools"]
-    assert len(tools) == 22
+    assert len(tools) == 24
     for t in (
         "get_status", "list_conversations", "get_conversation_history", "send_reply", "configure_persona", "upsert_faq_rule",
         "list_faq_rules", "simulate_reply", "process_incoming_event", "list_escalations", "resolve_escalation",
         "set_auto_reply_mode", "set_kill_switch", "get_cost_report", "get_talkbridge_status", "set_appointment_goal",
         "finalize_appointment", "list_appointments", "export_calendar_ics", "summarize_conversation_report",
-        "learn_style_profile", "clone_my_style",
+        "learn_style_profile", "clone_my_style", "get_channel_status", "list_concept_presets",
     ):
         assert t in tools
 
@@ -105,7 +105,7 @@ def test_mcp_stdio_protocol_end_to_end(tmp_path):
         init = recv()
         assert init["id"] == 1
         assert init["result"]["serverInfo"]["name"] == "talkbridge"
-        assert init["result"]["serverInfo"]["version"] == "0.1.0"
+        assert init["result"]["serverInfo"]["version"] == "0.2.0"
         assert "tools" in init["result"]["capabilities"]
         assert "TalkBridge" in init["result"]["instructions"] and "charming" in init["result"]["instructions"]
         assert "set_appointment_goal" in init["result"]["instructions"] and "summarize_conversation_report" in init["result"]["instructions"]
@@ -114,7 +114,7 @@ def test_mcp_stdio_protocol_end_to_end(tmp_path):
         send({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         tools_resp = recv()
         tools = tools_resp["result"]["tools"]
-        assert len(tools) == 22
+        assert len(tools) == 24
         names = {t["name"] for t in tools}
         assert {"simulate_reply", "process_incoming_event", "set_appointment_goal", "finalize_appointment", "summarize_conversation_report", "learn_style_profile", "clone_my_style"} <= names
 
