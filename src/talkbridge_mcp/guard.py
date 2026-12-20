@@ -21,6 +21,47 @@ from typing import Any, Optional
 from .util import KST, now_kst, parse_dt
 
 # ---------------------------------------------------------------------------
+# 대화 호흡(pacing) · 단계(stage) 감지
+#   "상대방에 대해서 천천히 알아가서 뜸을 들이다가 해야 하는데" — 인사(1턴)에 바로 약속을 꺼내지 않고
+#   상대의 상황·취향·니즈를 묻고 공감하며 정보를 모은 뒤, 충분히 무르익었을 때만 약속/예약을 제안한다.
+# ---------------------------------------------------------------------------
+PACE_OPTIONS = ("fast", "normal", "slow")
+# 몇 번째 고객 발화부터 약속·예약을 제안해도 되는지 (fast: 1~2턴 안내 / normal: 3~4턴 / slow: 4~5턴 이상)
+PACE_MIN_TURNS: dict[str, int] = {"fast": 1, "normal": 3, "slow": 5}
+PACE_LABELS: dict[str, str] = {"fast": "빠르게", "normal": "보통", "slow": "천천히 뜸들이기"}
+# 상대가 "너무 급하다 / 부담스럽다"고 느끼는 경계 표현 — 즉시 한 발 물러선다.
+PACE_BOUNDARY_PATTERNS: list[str] = [
+    r"급하(네|네요|다고|잖아|시네|시네요|게)",
+    r"벌써",
+    r"부담(스럽|스러|쓸|되|돼)",
+    r"천천히",
+    r"아직(은|이요)?\s*(괜찮|됐|일러|빠르|빨라|안)",
+    r"서두르",
+    r"재촉",
+    r"너무\s*빠르",
+    r"빠르(네|다고|시네|네요)",
+    r"살살",
+    r"왜\s*이렇게\s*급",
+    r"진정하",
+    r"차분하",
+    r"여유\s*(있게|를|좀)",
+    r"급하게\s*(하지|말|안|ㄴ)",
+    r"좀\s*천천히",
+    r"not so fast",
+    r"take it slow",
+    r"too fast",
+    r"slow down",
+]
+GREETING_ONLY_PATTERN = re.compile(
+    r"^\s*(안녕하?[세요]{0,3}|하이(요)?|헬로(우)?|hello|hi|ㅎㅇ|반가워(요)?|반갑습니다|처음\s*뵙겠습니다|처음\s*인사|좋은\s*(아침|하루|저녁))[\s!~.,ㅋㅎ😊🙂👋]*$",
+    re.IGNORECASE,
+)
+SCHEDULE_INTENT_PATTERN = re.compile(
+    r"예약|약속|만나|만날|상담\s*(신청|받|하고|원)|방문|내방|언제\s*(되|가능|시간|쉬|올)|"
+    r"시간\s*(되|있|괜찮|언제|비|날)|날짜|가능한\s*시간|자리\s*있|되나요|되세요|잡아|신청|체험|수업|견적|가격|비용|얼마"
+)
+
+# ---------------------------------------------------------------------------
 # PII 마스킹
 # ---------------------------------------------------------------------------
 PII_PATTERNS: list[tuple[str, str, re.Pattern[str]]] = [
@@ -231,6 +272,26 @@ TIME_HINT_PATTERN = re.compile(
 )
 
 
+def _positive_accept_hits(lower: str) -> list[str]:
+    """수락 표현 매칭 — 단, '커피 좋아해요'처럼 '좋아해/좋아하'의 일부인 '좋아'는 수락으로 보지 않는다."""
+    hits: list[str] = []
+    for phrase in ACCEPT_PHRASES:
+        pl = phrase.lower()
+        start = 0
+        while True:
+            idx = lower.find(pl, start)
+            if idx < 0:
+                break
+            nxt = lower[idx + len(pl): idx + len(pl) + 1]
+            if pl == "좋아" and nxt in ("해", "하"):
+                start = idx + 1
+                continue
+            if phrase not in hits:
+                hits.append(phrase)
+            break
+    return hits
+
+
 def detect_appointment_acceptance(text: str) -> dict[str, Any]:
     """상대방 메시지에서 약속 수락 / 가벼운 거절(망설임) / 명시적 수신거부 의도를 감지한다.
 
@@ -242,7 +303,7 @@ def detect_appointment_acceptance(text: str) -> dict[str, Any]:
     lower = raw.lower()
     opt_out_hits = [p for p in OPT_OUT_PHRASES if p.lower() in lower]
     negative_hits = [p for p in NEGATIVE_PHRASES if p.lower() in lower]
-    positive_hits = [p for p in ACCEPT_PHRASES if p.lower() in lower]
+    positive_hits = _positive_accept_hits(lower)
     time_hints = [m.group(0).strip() for m in TIME_HINT_PATTERN.finditer(raw)]
     accepted = bool(positive_hits) and not negative_hits and not opt_out_hits
     return {
@@ -254,6 +315,82 @@ def detect_appointment_acceptance(text: str) -> dict[str, Any]:
         "opt_out_matched": opt_out_hits[:5],
         "time_hints": time_hints[:5],
         "has_time_hint": bool(time_hints),
+    }
+
+
+# ---------------------------------------------------------------------------
+# 대화 호흡(pacing) · 단계(stage)
+# ---------------------------------------------------------------------------
+def detect_pace_boundary(text: str) -> dict[str, Any]:
+    """'급하네요·벌써요·부담스러워요·천천히·아직' 같은 속도 경계 표현을 감지한다."""
+    raw = str(text or "")
+    hits: list[str] = []
+    for pat in PACE_BOUNDARY_PATTERNS:
+        if re.search(pat, raw, re.IGNORECASE):
+            hits.append(pat)
+    return {"boundary": bool(hits), "matched": hits[:3]}
+
+
+def is_greeting_only(text: str) -> bool:
+    """인사만 있는 짧은 첫 메시지인지(예: '안녕하세요', 'ㅎㅇ', '하이요')."""
+    return bool(GREETING_ONLY_PATTERN.match(str(text or "")))
+
+
+def has_schedule_intent(text: str) -> bool:
+    """예약·상담·방문·시간·가격 등 구체적인 문의/관심 신호."""
+    return bool(SCHEDULE_INTENT_PATTERN.search(str(text or "")))
+
+
+def detect_conversation_stage(
+    text: str,
+    *,
+    prior_customer_texts: Optional[list[str]] = None,
+    pacing: str = "normal",
+) -> dict[str, Any]:
+    """이번 고객 메시지의 대화 단계를 판정한다.
+
+    - rapport:   첫 인사/라포 단계(인사만 있는 메시지) — 절대 약속을 꺼내지 않는다.
+    - explore:   탐색·티키타카 단계(제안 최소 턴 수 전이거나, 최근 속도 경계 표현 뒤) — 질문·공감으로 정보를 모은다.
+    - step_back: 상대가 '급하네요·벌써요·부담스러워요·천천히' 등으로 부담을 표현 — 한 발 물러선다.
+    - ready:     충분히 무르익음 — 약속/예약을 부드럽게 제안해도 되는 단계.
+    """
+    prior = [str(t or "") for t in (prior_customer_texts or [])]
+    pacing_key = str(pacing or "normal").lower()
+    if pacing_key not in PACE_MIN_TURNS:
+        pacing_key = "normal"
+    base_threshold = PACE_MIN_TURNS[pacing_key]
+    turn = len(prior) + 1
+    boundary = detect_pace_boundary(text)
+    # 이전 고객 발화 중 마지막 속도 경계 표현의 위치(1-based 발화 번호)
+    last_boundary_turn = 0
+    for idx, prev in enumerate(prior):
+        if detect_pace_boundary(prev)["boundary"]:
+            last_boundary_turn = idx + 1
+    # 직전 2턴 안에 속도 경계가 있었다면 뜸을 더 들인다 — 경계 발화 뒤 2턴은 탐색(explore)으로 유지
+    recent_boundary = bool(last_boundary_turn and (len(prior) - last_boundary_turn) < 2)
+    effective_threshold = max(base_threshold, last_boundary_turn + 3) if last_boundary_turn else base_threshold
+    greeting_only = is_greeting_only(text)
+    schedule_intent = has_schedule_intent(text)
+    if boundary["boundary"]:
+        stage = "step_back"
+    elif greeting_only:
+        stage = "rapport"
+    elif turn < effective_threshold:
+        stage = "explore"
+    else:
+        stage = "ready"
+    return {
+        "stage": stage,
+        "turn": turn,
+        "pacing": pacing_key,
+        "pacing_label": PACE_LABELS.get(pacing_key, pacing_key),
+        "threshold": base_threshold,
+        "effective_threshold": effective_threshold,
+        "recent_boundary": recent_boundary,
+        "boundary": boundary["boundary"],
+        "matched": boundary["matched"],
+        "greeting_only": greeting_only,
+        "schedule_intent": schedule_intent,
     }
 
 

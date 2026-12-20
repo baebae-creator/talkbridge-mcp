@@ -37,7 +37,7 @@ import json
 import re
 from typing import Any, Optional
 
-from . import config, db, style as style_mod
+from . import config, db, guard as guard_mod, memory as memory_mod, style as style_mod
 from .adapters import base
 from .util import parse_json_arg, slug_id
 
@@ -349,6 +349,137 @@ TONE_PRESETS: dict[str, dict[str, Any]] = {
 }
 # 컨셉 프리셋 노출 순서(앱·문서·list_concept_presets 공통)
 TONE_PRESET_ORDER = ("charming", "sales", "friendly", "clinic", "shop", "flirt", "my_style")
+
+# 컨셉별 기본 호흡(pacing) — "상대방에 대해서 천천히 알아가서 뜸을 들이다가 해야 하는데"
+#   clinic·shop(예약) = fast(1~2턴 내 빠른 안내) / sales(charming)·friendly = normal(3~4턴) / flirt(연애·썸) = slow(4~5턴 이상)
+PRESET_DEFAULT_PACING: dict[str, str] = {
+    "charming": "normal",
+    "sales": "normal",
+    "friendly": "normal",
+    "clinic": "fast",
+    "shop": "fast",
+    "flirt": "slow",
+    "my_style": "normal",
+}
+
+# 단계별(인사/탐색/한 발 물러서기) 데모 템플릿 — LLM 키가 없어도 첫 인사에 바로 약속을 꺼내지 않는다.
+PRESET_STAGE_REPLIES: dict[str, dict[str, list[str]]] = {
+    "charming": {
+        "offer": [
+            "그럼 제가 좋은 자리로 준비해 둘게요 😉 {when_hint} 편하신 날과 시간대만 알려 주세요!",
+            "좋아요! 그럼 분위기 좋은 장소로 맞춰 드릴게요. {when_hint} 어느 쪽이 좋으세요?",
+        ],
+        "rapport": [
+            "안녕하세요! 연락 주셔서 반가워요 😊 오늘 하루는 어떠셨어요? 요즘 어떤 것에 관심 많으세요?",
+            "반가워요 😊 급하게 뭘 여쭙기보다는요, 요즘 어떻게 지내시는지 먼저 듣고 싶어요. 어떤 걸 제일 궁금해하시나요?",
+        ],
+        "explore": [
+            "오, 그렇군요! 그럼 그 부분에서 제일 신경 쓰시는 게 뭐예요? 조금만 더 알려 주시면 딱 맞게 도와드릴게요 😊",
+            "공감돼요. 평소에는 주로 어떤 방식으로 해결해 오셨어요? 하나만 더 여쭤볼게요!",
+            "좋은 질문이에요! 고르실 때 제일 중요한 기준이 뭐예요? 편하신 시간대나 좋아하는 분위기도 알려 주시면 맞춰 볼게요.",
+        ],
+        "step_back": [
+            "아이고, 제가 너무 급했네요 ㅎㅎ 죄송해요! 천천히 편하게 얘기해요 😊 요즘 어떻게 지내세요?",
+            "맞아요, 제가 좀 앞서 나갔네요 😅 여유 있게요! 요즘 제일 관심 있는 거나 궁금한 거 편하게 얘기해 주세요.",
+        ],
+    },
+    "friendly": {
+        "offer": [
+            "그럼 편하실 때 맞춰 드릴게요~ {when_hint} 괜찮으세요?",
+            "좋아요~ {when_hint} 편하신 시간으로 잡아 드릴게요!",
+        ],
+        "rapport": [
+            "안녕하세요~ 반가워요! 오늘 하루는 어떠셨어요? 😊",
+            "안녕하세요! 연락 주셔서 반가워요. 편하게 이야기해요~",
+        ],
+        "explore": [
+            "아, 그렇군요! 더 궁금한 점 있으면 편하게 물어보세요 😊",
+            "그렇죠~ 평소에 어떤 점이 제일 궁금하셨어요?",
+        ],
+        "step_back": [
+            "아, 네네! 천천히 하셔도 돼요 😊 급하게 안 하셔도 되니 편하게 이야기해요~",
+            "맞아요, 여유 있게요! 편하실 때 하나씩 이야기해요 😊",
+        ],
+    },
+    "clinic": {
+        "offer": [
+            "그럼 바로 예약 도와드릴게요. {when_hint} 초진이신가요, 재진이신가요?",
+            "네, {when_hint} 가능합니다. 편하신 시간으로 예약 잡아 드릴게요. 초진이신지도 알려 주세요.",
+        ],
+        "rapport": [
+            "안녕하세요, 예약·상담 데스크입니다 😊 어디가 불편하셔서 오셨어요? 진료과와 증상을 편하게 말씀해 주세요.",
+            "안녕하세요! 방문해 주셔서 감사합니다. 어떤 증상 때문에 진료를 받고 싶으신지 편하게 알려 주세요.",
+        ],
+        "explore": [
+            "네, 알겠습니다. 초진이신가요, 재진이신가요? 증상이 언제부터 시작됐는지도 알려 주시면 진료과 안내에 도움이 돼요.",
+            "확인해 드릴게요. 편하신 날짜와 시간대, 원하시는 진료과를 말씀해 주시겠어요?",
+        ],
+        "step_back": [
+            "아, 네. 천천히 생각해 보셔도 괜찮아요 😊 불편하신 증상부터 편하게 말씀해 주세요.",
+            "서두르지 않으셔도 됩니다. 증상과 원하시는 진료과를 편하게 알려 주시면 차근차근 안내해 드릴게요.",
+        ],
+    },
+    "shop": {
+        "offer": [
+            "그럼 예약 잡아 드릴게요! {when_hint} 가능해요. 어떤 시술(코스)로 할까요?",
+            "네~ {when_hint} 자리 있어요. 원하시는 시술만 알려 주시면 바로 잡아 드릴게요 😊",
+        ],
+        "rapport": [
+            "안녕하세요~ 샵입니다 😊 오늘은 어떤 스타일이나 시술을 생각하고 오셨어요? 편하게 말씀해 주세요!",
+            "안녕하세요! 반가워요 😊 요즘 관심 있는 시술이나 스타일이 있으세요?",
+        ],
+        "explore": [
+            "오, 좋아요! 원하시는 느낌과 기장(또는 코스), 평소 손질 습관을 조금만 더 알려 주시면 딱 맞게 추천해 드릴게요 😊",
+            "그렇군요! 이전에 비슷한 시술을 받아 보신 적 있으세요? 편하신 날짜도 함께 알려 주세요!",
+        ],
+        "step_back": [
+            "아, 맞아요~ 천천히 생각하셔도 돼요 😊 원하시는 느낌이 정해지면 편하게 말씀 주세요!",
+            "네네, 서두르지 않으셔도 돼요! 평소 스타일이나 손질 습관부터 편하게 이야기해요 😊",
+        ],
+    },
+    "flirt": {
+        "offer": [
+            "그럼 이번에 한번 봐요 😏 {when_hint} 어때요? 편하신 시간 말해 주세요.",
+            "오, 좋아요 ㅋㅋ 그럼 제가 분위기 좋은 데 알아 둘게요. {when_hint} 되세요? 😏",
+        ],
+        "rapport": [
+            "ㅎㅎ 반가워요! 오늘 하루는 어땠어요? 별거 아닌 일도 얘기해 주면 제가 다 들어줄게요 😏",
+            "안녕하세요 😏 이름은 아직 안 알려 주셨네요 ㅋㅋ 요즘은 뭐 하면서 지내요?",
+        ],
+        "explore": [
+            "오, 재밌네요 ㅋㅋ 그럼 보통 이런 거 할 때는 혼자서가 좋아요, 아니면 같이 갈 사람이 좋아요? 😏",
+            "ㅋㅋ 취향이 궁금해지네요. 주말엔 주로 뭐 하면서 쉬어요?",
+            "그 얘기 더 듣고 싶네요 ㅎㅎ 평소에 어떤 분위기 좋아해요? 조용한 곳? 사람 많은 곳? 😏",
+        ],
+        "step_back": [
+            "앗ㅋㅋ 제가 좀 앞서 나갔나요? 😅 천천히 해요, 서두를 필요 전혀 없죠. 요즘 뭐에 빠져 지내세요?",
+            "ㅋㅋ 들떴나 봐요 제가. 천천히 알아 가는 게 더 재밌죠 😏 오늘은 뭐 하면서 지냈어요?",
+        ],
+    },
+    "my_style": {
+        "offer": [
+            "그럼 편하신 날짜와 시간으로 맞춰 드릴게요. {when_hint} 괜찮으세요?",
+            "좋아요! {when_hint} 편하신 시간으로 잡아 드릴게요.",
+        ],
+        "rapport": [
+            "안녕하세요! 반가워요 — 오늘 하루는 어떠셨어요?",
+            "안녕하세요! 편하게 이야기해요. 요즘 어떤 게 궁금하세요?",
+        ],
+        "explore": [
+            "아, 그렇군요! 조금만 더 알려 주시면 잘 맞춰서 도와드릴게요.",
+            "오, 그렇군요. 평소에는 어떻게 하고 계셨어요?",
+        ],
+        "step_back": [
+            "아, 네! 천천히 하셔도 돼요. 편하게 이야기해요 :)",
+            "맞아요, 제가 좀 앞서갔네요. 여유 있게 얘기해요!",
+        ],
+    },
+}
+PRESET_STAGE_REPLIES["sales"] = PRESET_STAGE_REPLIES["charming"]
+
+for _preset_key, _preset_val in TONE_PRESETS.items():
+    _preset_val.setdefault("default_pacing", PRESET_DEFAULT_PACING.get(_preset_key, "normal"))
+    _preset_val.setdefault("stage_replies", PRESET_STAGE_REPLIES.get(_preset_key, PRESET_STAGE_REPLIES["friendly"]))
 DEFAULT_TONE_PRESET = "charming"
 DEFAULT_FAQ_RULES: list[dict[str, Any]] = [
     {
@@ -423,6 +554,7 @@ def build_default_persona() -> dict[str, Any]:
         "delay_min_s": None,
         "delay_max_s": None,
         "typing_cps": None,
+        "pacing": "",  # '' = 프리셋 기본 호흡(fast | normal | slow 로 직접 지정 가능)
         "enabled": True,
     }
 
@@ -438,6 +570,93 @@ def should_push_on_decline(persona: Optional[dict[str, Any]]) -> bool:
     """첫 망설임·거절에 대안을 제시하며 다시 클로징할 프리셋인지(charming·sales·flirt·my_style)."""
     preset = _preset_for(persona)
     return bool(preset.get("push_on_decline")) and bool(str(preset.get("decline_followup") or "").strip())
+
+
+def pacing_for(persona: Optional[dict[str, Any]]) -> str:
+    """이 페르소나의 약속 제안 호흡 — persona['pacing'] 직접 지정 > 프리셋 default_pacing."""
+    preset = _preset_for(persona)
+    selected = str((persona or {}).get("pacing") or "").strip().lower()
+    if selected in guard_mod.PACE_MIN_TURNS:
+        return selected
+    default = str(preset.get("default_pacing") or "normal").lower()
+    return default if default in guard_mod.PACE_MIN_TURNS else "normal"
+
+
+def stage_reply_text(persona: Optional[dict[str, Any]], stage: str, seed_text: str = "", values: Optional[dict[str, str]] = None) -> str:
+    """단계별(rapport / explore / step_back / offer) 데모 템플릿에서 결정적으로 하나 고른다(LLM 키 없을 때)."""
+    preset = _preset_for(persona)
+    replies = (preset.get("stage_replies") or {}).get(stage) or []
+    if not replies:
+        return ""
+    seed = hashlib.sha1(f"{stage}|{seed_text}".encode("utf-8")).hexdigest()
+    text = str(replies[int(seed[:8], 16) % len(replies)])
+    if values:
+        try:
+            text = text.format(**values)
+        except (KeyError, IndexError, ValueError):
+            pass
+    return text
+
+
+def appointment_offer_values(appointment: Optional[dict[str, Any]] | None = None, seed_text: str = "") -> dict[str, str]:
+    """[제안 가능] 단계 템플릿에 채워 넣을 값 — 약속 목표가 있으면 그 일시·장소를 제안한다."""
+    appt = appointment or {}
+    start = str(appt.get("start_ts") or "")
+    location = str(appt.get("location") or "").strip()
+    date_part = _format_date_kr(start[:10]) if start else ""
+    time_part = start[11:16] if len(start) >= 16 else ""
+    if date_part and time_part:
+        when = f"{date_part} {time_part}" + (f", {location}" if location else "")
+        when_hint = f"{when} 어떠세요?"
+    elif location:
+        when_hint = f"이번 주말이나 다음 주 중 편하신 때, {location}은 어떠세요?"
+    else:
+        when_hint = "이번 주말이나 다음 주 중 편하신 때"
+    return {
+        "when_hint": when_hint,
+        "date": date_part,
+        "time": time_part,
+        "location": location or "편하신 곳",
+    }
+
+
+def build_stage_guidance(stage_info: Optional[dict[str, Any]], persona: Optional[dict[str, Any]], memory_summary: Any = None) -> str:
+    """LLM 시스템 프롬프트에 넣는 [대화 단계] + [상대 정보 메모] 지침."""
+    info = stage_info or {"stage": "explore", "turn": 1, "effective_threshold": 3, "pacing": pacing_for(persona)}
+    stage = str(info.get("stage") or "explore")
+    turn = int(info.get("turn") or 1)
+    threshold = int(info.get("effective_threshold") or 3)
+    preset = _preset_for(persona)
+    pacing_label = guard_mod.PACE_LABELS.get(pacing_for(persona), pacing_for(persona))
+    if stage == "step_back":
+        line = (
+            "[대화 단계 — 한 발 물러서기 (속도 경계 감지)] "
+            "상대가 지금 속도가 빠르다고 느끼고 있다('급하네요', '벌써요', '부담스러워요', '천천히', '아직' 등). "
+            "절대 약속·예약·만남을 다시 밀어붙이지 마라. 유쾌하게 한 발 물러서서 사과·공감하고, "
+            "여유 있게 대화를 이어 가는 가벼운 질문 하나만 던져라. 약속 제안은 상대가 먼저 신호를 줄 때까지 하지 마라."
+        )
+    elif stage == "rapport":
+        line = (
+            "[대화 단계 — 첫 인사·라포] "
+            "지금은 첫 대화다. 절대 바로 약속·예약·만남 시간이나 장소를 꺼내지 마라. "
+            "인사를 반갑게 받아 주고, 상대의 관심사·방문 목적·근황을 가볍게 한 가지 물어보며 편안한 분위기를 만들어라."
+        )
+    elif stage == "explore":
+        line = (
+            f"[대화 단계 — 탐색·티키타카 (고객 발화 {turn}번째 · 약속 제안은 최소 {threshold}번째부터 · 호흡:{pacing_label})] "
+            "지금은 상대를 천천히 알아 가는 단계다. 공감을 먼저 보여 주고 상대의 상황·취향·관심사·니즈(또는 선호 시간대)를 "
+            "한 가지 더 질문해 정보를 모아라. 아직 약속 날짜·시간·장소를 제안하거나 재촉하지 마라."
+        )
+    else:
+        line = (
+            f"[대화 단계 — 제안 가능 (고객 발화 {turn}번째 · 호흡:{pacing_label})] "
+            "대화가 충분히 무르익었다. 상대가 관심을 보이거나 일정을 물으면 자연스럽게 약속·예약 날짜·시간·장소를 부드럽게 제안해도 좋다. "
+            "한 번에 하나만 제안하고, 상대가 망설이면 부담을 낮춰 대안을 제시하되 명시적 거절에는 물러나라."
+        )
+    parts = [line, memory_mod.memory_llm_hint(memory_summary)]
+    if preset.get("system_prompt_suffix"):
+        parts.append(str(preset.get("system_prompt_suffix")))
+    return "\n".join(parts)
 
 
 def _fill_template(template: str, values: dict[str, str]) -> str:
@@ -497,6 +716,9 @@ def preset_public_view(name: Optional[str]) -> dict[str, Any]:
         "calendar_location_template": preset.get("calendar_location_template") or "",
         "calendar_place_hint": preset.get("calendar_place_hint") or "",
         "scenario_examples": list(preset.get("scenario_examples") or []),
+        "default_pacing": preset.get("default_pacing") or "normal",
+        "pacing_min_turns": guard_mod.PACE_MIN_TURNS.get(str(preset.get("default_pacing") or "normal"), 3),
+        "stage_replies": {k: list(v) for k, v in (preset.get("stage_replies") or {}).items()},
     }
 
 
@@ -607,6 +829,7 @@ def call_llm(
     *,
     history: Optional[list[dict[str, str]]] = None,
     timeout: Optional[int] = None,
+    extra_context: str = "",
 ) -> dict[str, Any]:
     provider = settings.llm_provider()
     if not provider:
@@ -618,7 +841,7 @@ def call_llm(
         if content:
             messages.append({"role": "assistant" if h.get("role") == "assistant" else "user", "content": content})
     messages.append({"role": "user", "content": str(text or "")})
-    system_prompt = build_system_prompt(persona)
+    system_prompt = build_system_prompt(persona, extra_context=extra_context)
     try:
         if provider == "openai":
             reply = _llm_openai(settings, system_prompt, messages, timeout)
@@ -742,11 +965,16 @@ def match_faq(conn: Any, platform: str, text: str) -> Optional[dict[str, Any]]:
     return {"rule": best, "matched_keywords": kw_hits, "regex_matched": regex_hit}
 
 
-def style_faq_reply(base_text: str, persona: Optional[dict[str, Any]], user_text: str = "") -> str:
-    """톤 프리셋에 따라 FAQ 답변에 가벼운 앞/뒤 멘트를 붙인다(charming 만)."""
+def style_faq_reply(base_text: str, persona: Optional[dict[str, Any]], user_text: str = "", stage: str = "ready") -> str:
+    """톤 프리셋에 따라 FAQ 답변에 가벼운 앞/뒤 멘트를 붙인다(prefix/suffix 가 있는 프리셋만).
+
+    stage 가 rapport/explore/step_back 이면 일정·방문·상담을 재촉하는 접미사는 붙이지 않는다.
+    """
     preset = _preset_for(persona)
     prefixes = preset.get("faq_prefix_options") or []
     suffixes = preset.get("faq_suffix_options") or []
+    if stage in ("rapport", "explore", "step_back"):
+        suffixes = [x for x in suffixes if not any(k in str(x) for k in ("일정", "방문", "상담", "만나", "예약", "잡아"))]
     if not prefixes and not suffixes:
         return base_text
     seed = hashlib.sha1(f"{user_text}|{base_text}".encode("utf-8")).hexdigest()
@@ -769,6 +997,21 @@ def style_outbound(text: str, persona: Optional[dict[str, Any]], seed_text: str 
     return style_mod.apply_style_to_text(text, profile, seed_text=seed_text)["text"]
 
 
+def _prior_customer_texts(conn: Any, conversation_id: Optional[str], current_text: str) -> list[str]:
+    """이번 메시지 이전의 고객 발화 목록 — 대화 호흡(몇 번째 발화인지) 판정용."""
+    if not conversation_id:
+        return []
+    try:
+        rows = db.list_messages(conn, conversation_id, limit=200)
+    except Exception:  # noqa: BLE001
+        return []
+    in_texts = [str(m.get("text") or "") for m in rows if m.get("direction") == "in"]
+    cur = str(current_text or "").strip()
+    if in_texts and cur and in_texts[-1].strip() == cur:
+        return in_texts[:-1]
+    return in_texts
+
+
 def compose_reply(
     conn: Any,
     settings: Any,
@@ -779,16 +1022,31 @@ def compose_reply(
     conversation_id: Optional[str] = None,
     use_llm: Optional[bool] = None,
 ) -> dict[str, Any]:
-    """응답 초안을 만든다(발송·지연·에스컬레이션은 engine 이 담당)."""
+    """응답 초안을 만든다(발송·지연·에스컬레이션은 engine 이 담당).
+
+    대화 호흡(pacing) 단계를 먼저 판정한다 — 첫 인사(rapport)에는 약속·예약을 꺼내지 않고,
+    탐색(explore) 단계에서는 질문·공감으로 상대 정보를 모으며, 속도 경계 표현(step_back)에는
+    한 발 물러선다. 충분히 무르익은 ready 단계(또는 fast 프리셋의 구체 문의)에서만 약속을 제안한다.
+    """
     matched = match_faq(conn, platform, text)
     preset = _preset_for(persona)
     faq_styled = bool(preset.get("faq_prefix_options") or preset.get("faq_suffix_options"))
     profile = persona.get("style_profile") or {}
 
+    pacing = pacing_for(persona)
+    prior_texts = _prior_customer_texts(conn, conversation_id, text)
+    stage_info = guard_mod.detect_conversation_stage(text, prior_customer_texts=prior_texts, pacing=pacing)
+    stage = stage_info["stage"]
+    memory_summary = (
+        memory_mod.contact_memory_summary(conn, conversation_id)
+        if conversation_id
+        else {"count": 0, "items": [], "grouped": {}, "tags": [], "summary": ""}
+    )
+
     if matched:
         rule = matched["rule"]
         raw_reply = str(rule.get("reply") or "")
-        reply_text = style_faq_reply(raw_reply, persona, text) if faq_styled else raw_reply
+        reply_text = style_faq_reply(raw_reply, persona, text, stage=stage) if faq_styled else raw_reply
         style_applied: list[str] = []
         if profile:
             styled = style_mod.apply_style_to_text(reply_text, profile, seed_text=text)
@@ -810,6 +1068,8 @@ def compose_reply(
             "matched_keywords": matched["matched_keywords"],
             "regex_matched": matched["regex_matched"],
             "style_applied": style_applied,
+            "stage": stage_info,
+            "contact_memory": memory_summary,
         }
 
     provider = settings.llm_provider()
@@ -826,7 +1086,8 @@ def compose_reply(
             # 방금 저장된 현재 메시지는 text 로 따로 넘기므로 이력에서 제거
             if history and history[-1]["role"] == "user" and history[-1]["text"] == str(text):
                 history = history[:-1]
-        res = call_llm(settings, persona, text, history=history)
+        extra = build_stage_guidance(stage_info, persona, memory_summary)
+        res = call_llm(settings, persona, text, history=history, extra_context=extra)
         if res.get("ok") and res.get("text"):
             return {
                 "text": res["text"],
@@ -839,21 +1100,40 @@ def compose_reply(
                 "llm_error": None,
                 "requires_escalation": False,
                 "escalation_trigger": None,
-                "reason": f"LLM({res.get('provider')}) 생성" + (" + 내 말투 지문" if profile else ""),
+                "reason": f"LLM({res.get('provider')}) 생성 · 단계 {stage}" + (" + 내 말투 지문" if profile else ""),
                 "matched_keywords": [],
                 "regex_matched": False,
                 "style_applied": ["llm_prompt_style_clone"] if profile else [],
                 "style_clone": bool(profile),
+                "stage": stage_info,
+                "contact_memory": memory_summary,
             }
         llm_error = res.get("error")
 
     fallback = str(persona.get("fallback_reply") or DEFAULT_PERSONA["fallback_reply"])
+    if stage in ("rapport", "explore", "step_back"):
+        stage_text = stage_reply_text(persona, stage, seed_text=str(text or ""))
+        if stage_text:
+            fallback = stage_text
+    elif stage == "ready" and stage_info.get("schedule_intent"):
+        appt = None
+        if conversation_id:
+            try:
+                appt = db.get_proposed_appointment(conn, str(conversation_id))
+            except Exception:  # noqa: BLE001
+                appt = None
+        offer = stage_reply_text(persona, "offer", seed_text=str(text or ""), values=appointment_offer_values(appt, str(text or "")))
+        if offer:
+            fallback = offer
     style_applied = []
     if profile:
         styled = style_mod.apply_style_to_text(fallback, profile, seed_text=text)
         fallback = styled["text"]
         style_applied = styled["applied"]
     requires = bool(getattr(settings, "escalate_on_no_faq", True))
+    stage_note = {"rapport": "첫 인사·라포", "explore": "탐색·티키타카", "step_back": "속도 경계 — 한 발 물러서기", "ready": "제안 가능"}.get(stage, stage)
+    if stage == "ready" and stage_info.get("schedule_intent") and fallback != str(persona.get("fallback_reply") or ""):
+        stage_note = "제안 가능 — 약속 제안"
     return {
         "text": fallback,
         "raw_text": fallback,
@@ -865,10 +1145,12 @@ def compose_reply(
         "llm_error": llm_error,
         "requires_escalation": requires,
         "escalation_trigger": "no_faq_match" if requires else None,
-        "reason": "FAQ 미매칭 — 페르소나 폴백 템플릿" + (" + 사람 확인 에스컬레이션" if requires else ""),
+        "reason": f"FAQ 미매칭 — 단계({stage_note}) {pacing} 템플릿" + (" + 사람 확인 에스컬레이션" if requires else ""),
         "matched_keywords": [],
         "regex_matched": False,
         "style_applied": style_applied,
+        "stage": stage_info,
+        "contact_memory": memory_summary,
     }
 
 

@@ -190,10 +190,11 @@ def test_compose_reply_faq_charming_vs_friendly_and_fallback(settings, session):
         assert comp_f["source"] == "faq" and comp_f["text"] == comp_f["raw_text"]  # friendly 는 장식 없음
         assert "운영시간은 평일 09:00~18:00" in comp_f["text"]
 
-        # FAQ 미매칭 + LLM 없음 → charming 폴백 템플릿 + 사람 확인 에스컬레이션
+        # FAQ 미매칭 + LLM 없음 + 첫 발화(탐색 단계) → charming 탐색 템플릿 + 사람 확인 에스컬레이션
         comp_no = persona_mod.compose_reply(conn, settings, platform="line", persona=p_charm, text="혹시 주차 가능한가요?")
         assert comp_no["source"] == "template"
-        assert comp_no["text"] == p_charm["fallback_reply"]
+        assert comp_no["stage"]["stage"] == "explore" and comp_no["stage"]["turn"] == 1
+        assert comp_no["text"] in persona_mod.TONE_PRESETS["charming"]["stage_replies"]["explore"]
         assert comp_no["requires_escalation"] is True and comp_no["escalation_trigger"] == "no_faq_match"
 
         # requires_human FAQ

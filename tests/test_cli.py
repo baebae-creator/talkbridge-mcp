@@ -38,9 +38,9 @@ def test_cli_check_and_list_tools(tmp_path):
     data = json.loads(res.stdout)
     assert data["ok"] is True
     assert data["server"] == "talkbridge-mcp" and data["version"] == "0.2.0"
-    assert data["tool_count"] == 24 and data["required_count"] == 14 and data["extra_count"] == 10
+    assert data["tool_count"] == 26 and data["required_count"] == 14 and data["extra_count"] == 12
     assert data["missing_required_tools"] == []
-    assert set(data["extra_tools"]) == {"get_talkbridge_status", "get_channel_status", "list_concept_presets", "set_appointment_goal", "finalize_appointment", "list_appointments", "export_calendar_ics", "summarize_conversation_report", "learn_style_profile", "clone_my_style"}
+    assert set(data["extra_tools"]) == {"get_talkbridge_status", "get_channel_status", "list_concept_presets", "list_contact_memory", "delete_contact_memory", "set_appointment_goal", "finalize_appointment", "list_appointments", "export_calendar_ics", "summarize_conversation_report", "learn_style_profile", "clone_my_style"}
     assert data["sample"]["ok"] is True and all(data["sample"]["checks"].values())
     assert data["sample"]["sample_line_events"] == 6 and data["sample"]["sample_x_events"] == 4
     assert data["sample"]["sample_conversations"] == 3 and data["sample"]["sample_messages"] == 6
@@ -61,13 +61,13 @@ def test_cli_check_and_list_tools(tmp_path):
     res2 = subprocess.run([sys.executable, "-m", "talkbridge_mcp.server", "--list-tools"], cwd=str(tmp_path), env=env, capture_output=True, text=True, timeout=60)
     assert res2.returncode == 0
     tools = json.loads(res2.stdout)["tools"]
-    assert len(tools) == 24
+    assert len(tools) == 26
     for t in (
         "get_status", "list_conversations", "get_conversation_history", "send_reply", "configure_persona", "upsert_faq_rule",
         "list_faq_rules", "simulate_reply", "process_incoming_event", "list_escalations", "resolve_escalation",
         "set_auto_reply_mode", "set_kill_switch", "get_cost_report", "get_talkbridge_status", "set_appointment_goal",
         "finalize_appointment", "list_appointments", "export_calendar_ics", "summarize_conversation_report",
-        "learn_style_profile", "clone_my_style", "get_channel_status", "list_concept_presets",
+        "learn_style_profile", "clone_my_style", "get_channel_status", "list_concept_presets", "list_contact_memory", "delete_contact_memory",
     ):
         assert t in tools
 
@@ -114,7 +114,7 @@ def test_mcp_stdio_protocol_end_to_end(tmp_path):
         send({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         tools_resp = recv()
         tools = tools_resp["result"]["tools"]
-        assert len(tools) == 24
+        assert len(tools) == 26
         names = {t["name"] for t in tools}
         assert {"simulate_reply", "process_incoming_event", "set_appointment_goal", "finalize_appointment", "summarize_conversation_report", "learn_style_profile", "clone_my_style"} <= names
 
@@ -248,7 +248,7 @@ def test_mcp_stdio_protocol_end_to_end(tmp_path):
 
         rep = call("summarize_conversation_report", {"conversation_id": "line:Ustdio_appt"})
         assert rep["ok"] is True and Path(rep["report_path"]).is_file()
-        assert "매장 방문 상담" in rep["markdown"] and "스타벅스 창원역점" in rep["markdown"] and "## 2. 확정된 약속" in rep["markdown"]
+        assert "매장 방문 상담" in rep["markdown"] and "스타벅스 창원역점" in rep["markdown"] and "## 3. 확정된 약속" in rep["markdown"] and "## 2. 상대 정보 메모 (contact_memory)" in rep["markdown"]
 
         cost = call("get_cost_report", {"days": 7})
         assert cost["ok"] is True and cost["total_usd"] == 0.0 and cost["x_budget"]["daily_budget_usd"] == 50.0

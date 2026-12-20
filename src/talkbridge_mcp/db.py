@@ -78,6 +78,7 @@ CREATE TABLE IF NOT EXISTS personas (
     delay_min_s REAL,
     delay_max_s REAL,
     typing_cps REAL,
+    pacing TEXT NOT NULL DEFAULT '',                  -- '' = 프리셋 기본 호흡 · fast | normal | slow
     enabled INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -171,6 +172,23 @@ CREATE TABLE IF NOT EXISTS runtime_state (
     value TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL
 );
+
+-- 상대 정보 메모(contact_memory) — 대화 중 자동 추출한 직업·관심사·취향·선호 시간대·지역·니즈
+CREATE TABLE IF NOT EXISTS contact_memory (
+    memory_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    conversation_id TEXT NOT NULL DEFAULT '',
+    platform TEXT NOT NULL DEFAULT '',
+    user_id TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL DEFAULT 'note',
+    value TEXT NOT NULL DEFAULT '',
+    source_text TEXT NOT NULL DEFAULT '',
+    mentions INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(conversation_id, category, value)
+);
+CREATE INDEX IF NOT EXISTS idx_contact_memory_conv ON contact_memory(conversation_id);
+CREATE INDEX IF NOT EXISTS idx_contact_memory_category ON contact_memory(category);
 """
 
 SEED_VERSION = "1"
@@ -204,6 +222,7 @@ def init_db(conn: sqlite3.Connection) -> None:
     # 기존 DB 마이그레이션 — 내 말투 복제(Style Clone) 지문·예시 컬럼
     _ensure_column(conn, "personas", "style_profile_json", "TEXT NOT NULL DEFAULT '{}'")
     _ensure_column(conn, "personas", "few_shot_json", "TEXT NOT NULL DEFAULT '[]'")
+    _ensure_column(conn, "personas", "pacing", "TEXT NOT NULL DEFAULT ''")
     conn.commit()
 
 
@@ -698,6 +717,7 @@ def persona_out(row: dict[str, Any]) -> dict[str, Any]:
         out["banned_words"] = []
     out["enabled"] = bool(out.get("enabled", 1))
     out["tone_preset"] = out.get("tone_preset") or "charming"
+    out["pacing"] = out.get("pacing") or ""
     style_profile = _loads(out.pop("style_profile_json", "{}"), {})
     out["style_profile"] = style_profile if isinstance(style_profile, dict) else {}
     few_shot = _loads(out.pop("few_shot_json", "[]"), [])
@@ -726,8 +746,8 @@ def upsert_persona(conn: sqlite3.Connection, persona: dict[str, Any]) -> dict[st
         few_shot = style_profile.get("few_shot_examples") or []
     conn.execute(
         """INSERT INTO personas(persona_id, name, tone_preset, tone, system_prompt, banned_words_json, fallback_reply, greeting,
-             escalation_ack, style_profile_json, few_shot_json, delay_min_s, delay_max_s, typing_cps, enabled, created_at, updated_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+             escalation_ack, style_profile_json, few_shot_json, delay_min_s, delay_max_s, typing_cps, pacing, enabled, created_at, updated_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
            ON CONFLICT(persona_id) DO UPDATE SET
              name = excluded.name, tone_preset = excluded.tone_preset, tone = excluded.tone,
              system_prompt = excluded.system_prompt,
@@ -735,6 +755,7 @@ def upsert_persona(conn: sqlite3.Connection, persona: dict[str, Any]) -> dict[st
              greeting = excluded.greeting, escalation_ack = excluded.escalation_ack,
              style_profile_json = excluded.style_profile_json, few_shot_json = excluded.few_shot_json,
              delay_min_s = excluded.delay_min_s, delay_max_s = excluded.delay_max_s, typing_cps = excluded.typing_cps,
+             pacing = excluded.pacing,
              enabled = excluded.enabled, updated_at = excluded.updated_at""",
         (
             persona["persona_id"],
@@ -751,6 +772,7 @@ def upsert_persona(conn: sqlite3.Connection, persona: dict[str, Any]) -> dict[st
             persona.get("delay_min_s"),
             persona.get("delay_max_s"),
             persona.get("typing_cps"),
+            str(persona.get("pacing") or ""),
             1 if persona.get("enabled", True) else 0,
             created,
             now,
@@ -1074,3 +1096,84 @@ def get_latest_appointment(conn: sqlite3.Connection, conversation_id: str, statu
     sql += " ORDER BY updated_at DESC, created_at DESC LIMIT 1"
     row = conn.execute(sql, params).fetchone()
     return appointment_out(dict(row)) if row else None
+
+
+# ---------------------------------------------------------------------------
+# 상대 정보 메모 (contact_memory)
+# ---------------------------------------------------------------------------
+def upsert_contact_memory(
+    conn: sqlite3.Connection,
+    *,
+    conversation_id: str,
+    platform: str,
+    user_id: str,
+    items: list[dict[str, Any]],
+    source_text: str = "",
+) -> list[dict[str, Any]]:
+    """추출한 상대 메모를 저장(이미 있으면 mentions +1 · updated_at 갱신). 저장·갱신된 행 목록을 돌려준다."""
+    now = now_iso()
+    out: list[dict[str, Any]] = []
+    for item in items or []:
+        category = str(item.get("category") or "note")
+        value = str(item.get("value") or "").strip()
+        if not value:
+            continue
+        existed = conn.execute(
+            "SELECT memory_id FROM contact_memory WHERE conversation_id = ? AND category = ? AND value = ?",
+            (str(conversation_id), category, value),
+        ).fetchone() is not None
+        conn.execute(
+            """INSERT INTO contact_memory(conversation_id, platform, user_id, category, value, source_text, mentions, created_at, updated_at)
+               VALUES (?,?,?,?,?,?,1,?,?)
+               ON CONFLICT(conversation_id, category, value) DO UPDATE SET
+                 mentions = contact_memory.mentions + 1,
+                 source_text = excluded.source_text,
+                 updated_at = excluded.updated_at""",
+            (str(conversation_id), str(platform), str(user_id), category, value, str(source_text or "")[:200], now, now),
+        )
+        row = conn.execute(
+            "SELECT * FROM contact_memory WHERE conversation_id = ? AND category = ? AND value = ?",
+            (str(conversation_id), category, value),
+        ).fetchone()
+        if row:
+            d = dict(row)
+            d["created"] = not existed
+            out.append(d)
+    conn.commit()
+    return out
+
+
+def list_contact_memory_db(
+    conn: sqlite3.Connection,
+    *,
+    conversation_id: str | None = None,
+    category: str | None = None,
+    limit: int = 200,
+) -> list[dict[str, Any]]:
+    sql = "SELECT * FROM contact_memory WHERE 1=1"
+    params: list[Any] = []
+    if conversation_id:
+        sql += " AND conversation_id = ?"
+        params.append(str(conversation_id))
+    if category:
+        sql += " AND category = ?"
+        params.append(str(category))
+    sql += " ORDER BY CASE category WHEN 'job' THEN 1 WHEN 'preferred_time' THEN 2 WHEN 'location' THEN 3 WHEN 'interest' THEN 4 WHEN 'taste' THEN 5 WHEN 'pet' THEN 6 WHEN 'budget' THEN 7 WHEN 'concern' THEN 8 ELSE 9 END, mentions DESC, memory_id ASC LIMIT ?"
+    params.append(max(1, min(500, int(limit or 200))))
+    return _rows(conn.execute(sql, params).fetchall())
+
+
+def get_contact_memory(conn: sqlite3.Connection, memory_id: int) -> dict[str, Any] | None:
+    row = conn.execute("SELECT * FROM contact_memory WHERE memory_id = ?", (int(memory_id),)).fetchone()
+    return dict(row) if row else None
+
+
+def delete_contact_memory_db(conn: sqlite3.Connection, memory_id: int) -> bool:
+    cur = conn.execute("DELETE FROM contact_memory WHERE memory_id = ?", (int(memory_id),))
+    conn.commit()
+    return cur.rowcount > 0
+
+
+def count_contact_memory(conn: sqlite3.Connection, conversation_id: str) -> int:
+    row = conn.execute("SELECT COUNT(*) AS c FROM contact_memory WHERE conversation_id = ?", (str(conversation_id),)).fetchone()
+    return int(row["c"]) if row else 0

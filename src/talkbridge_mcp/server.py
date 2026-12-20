@@ -4,18 +4,20 @@ X(트위터) API v2 + LINE Messaging API(공식계정) + 카카오톡 비즈니�
 연결해 24시간 자동 대화를 수행하고, 약속 잡기 → 캘린더 정리(.ics / Google Calendar) → 대화 요약 보고서까지
 이어 주는 판매자·영업자·컨설턴트용 MCP 서버입니다.
 
-도구 24개:
-  1) 상태·조회 (5)   get_status · get_channel_status · list_conversations · get_conversation_history · get_cost_report
+도구 26개:
+  1) 상태·조회·가이드 (8)   get_status · get_channel_status · list_conversations · get_conversation_history · get_cost_report
+     list_concept_presets · list_contact_memory · delete_contact_memory
   2) 자동응답·운영 (12)
-     send_reply · configure_persona · list_concept_presets · learn_style_profile · clone_my_style · upsert_faq_rule · list_faq_rules · simulate_reply
+     send_reply · configure_persona · learn_style_profile · clone_my_style · upsert_faq_rule · list_faq_rules · simulate_reply
      process_incoming_event · list_escalations · resolve_escalation · set_auto_reply_mode · set_kill_switch
   3) 약속·캘린더·보고서 (6)
      set_appointment_goal · finalize_appointment · list_appointments · export_calendar_ics
      summarize_conversation_report · get_talkbridge_status
-  (도구 수: 상태·조회 4 + 가이드 2(get_channel_status·list_concept_presets) + 운영·약속 = 24)
 
 컨셉 프리셋(configure_persona 의 tone_preset): charming(적극 세일즈 클로징) · sales(같은 동작) · friendly(친근한 일상 응대)
   · clinic(🏥 병원·클리닉 예약) · shop(💇 샵·매장 예약) · flirt(💘 바람둥이/연애·썸) · my_style(내 말투 복제)
+대화 호흡(pacing): fast(1~2턴) | normal(3~4턴) | slow(4~5턴 이상 뜸들이기) — 첫 인사에 약속을 꺼내지 않고,
+  속도 경계 표현("급하네요·벌써요·부담스러워요·천천히")에는 한 발 물러선다. 상대 정보는 contact_memory 에 자동 축적.
 
 실행:
   python -m talkbridge_mcp.server            # MCP stdio 서버(기본)
@@ -61,9 +63,11 @@ _INSTRUCTIONS = (
     "판매자·영업자·컨설턴트·병원·샵이 잠재고객과의 대화에서 호감을 사고 미팅·예약 약속을 성사시켜 캘린더와 보고서로 정리하도록 돕습니다. "
     "① get_status·get_channel_status 로 연결·실발송 게이트·킬 스위치·자동응답 모드·X 예산·응답 속도와 채널별 상태(LINE / X / kakao_biz)를 확인합니다. "
     "② list_concept_presets 로 실전 컨셉 프리셋(💼 적극 세일즈 클로징 charming·sales, 😊 친근한 일상 응대 friendly, "
-    "🏥 병원·클리닉 예약 clinic, 💇 샵·매장 예약 shop, 💘 바람둥이/연애·썸 flirt, 🎨 내 말투 복제 my_style)의 시스템 프롬프트·추천 캘린더 제목/장소 템플릿·시뮬레이터 시나리오를 보고, "
-    "configure_persona 로 tone_preset·금칙어·템플릿·응답 속도를 정하고, learn_style_profile(또는 clone_my_style) 로 내 말투를 복제하게 하며, "
+    "🏥 병원·클리닉 예약 clinic, 💇 샵·매장 예약 shop, 💘 바람둥이/연애·썸 flirt, 🎨 내 말투 복제 my_style)의 시스템 프롬프트·추천 캘린더 제목/장소 템플릿·시뮬레이터 시나리오·기본 호흡(pacing)을 보고, "
+    "configure_persona 로 tone_preset·pacing(fast|normal|slow)·금칙어·템플릿·응답 속도를 정하고, learn_style_profile(또는 clone_my_style) 로 내 말투를 복제하게 하며, "
     "upsert_faq_rule·list_faq_rules 로 FAQ 를 관리합니다. "
+    "대화 중 상대가 말한 직업·관심사·취향·선호 시간대·지역·니즈는 contact_memory 에 자동으로 추출·축적되어 대화 단계 지침과 함께 LLM 프롬프트·시뮬레이션·보고서에 활용됩니다(list_contact_memory·delete_contact_memory). "
+    "첫 인사(라포)에는 약속을 꺼내지 않고, 상대를 천천히 파악해 뜸을 들인 뒤(기본 normal 3~4턴, clinic·shop fast 1~2턴, flirt slow 4~5턴) 충분히 무르익었을 때만 제안하며, '급하네요·벌써요·부담스러워요·천천히' 같은 표현에는 한 발 물러섭니다. "
     "③ simulate_reply 로 DB 를 바꾸지 않고 응답·에스컬레이션·랜덤 지연을 미리 보고, "
     "process_incoming_event 로 수신 이벤트(LINE 웹훅/X 멘션·DM/카카오 오픈빌더 스킬 요청/정규화 이벤트)를 자동응답 파이프라인에 넣습니다. "
     "④ 환불·분쟁·결제오류·욕설·금칙어·PII·연속 미답변은 자동응답 대신 에스컬레이션 큐로 가며(list_escalations·resolve_escalation), "
@@ -197,7 +201,7 @@ def get_channel_status() -> str:
 
 @mcp.tool()
 def list_concept_presets() -> str:
-    """실전 컨셉 프리셋 전체 — 각 프리셋의 시스템 프롬프트·추천 캘린더 일정 제목/장소 템플릿·시뮬레이터 시나리오 예시.
+    """실전 컨셉 프리셋 전체 — 각 프리셋의 시스템 프롬프트·추천 캘린더 일정 제목/장소 템플릿·시뮬레이터 시나리오 예시·기본 호흡(pacing)·단계별(rapport/explore/step_back) 데모 템플릿.
 
     프리셋 ID: charming(적극 세일즈 클로징) · sales(같은 동작) · friendly(친근한 일상 응대) ·
     clinic(🏥 병원·클리닉 예약) · shop(💇 샵·매장 예약) · flirt(💘 바람둥이/연애·썸) · my_style(내 말투 복제).
@@ -207,8 +211,33 @@ def list_concept_presets() -> str:
 
 
 @mcp.tool()
+def list_contact_memory(conversation_id: Optional[str] = None, category: Optional[str] = None, limit: int = 200) -> str:
+    """상대 정보 메모(contact_memory) — 대화 중 자동 추출된 직업·관심사·취향·선호 시간대·지역·니즈 목록.
+
+    대화가 오갈수록 상대 정보가 자동으로 태그·메모로 쌓이고, LLM 시스템 프롬프트(대화 단계 지침과 함께)와
+    시뮬레이션·요약 보고서에 활용됩니다. 무거운 외부 CRM 없이 규칙 기반으로 동작합니다.
+
+    Args:
+        conversation_id: 특정 대화의 메모만 볼 때(선택).
+        category: job | interest | taste | preferred_time | location | concern | pet | budget | note | all(기본).
+        limit: 최대 개수(기본 200, 최대 500).
+    """
+    return _run(_db_call, engine.list_contact_memory, conversation_id=conversation_id, category=category, limit=limit)
+
+
+@mcp.tool()
+def delete_contact_memory(memory_id: int) -> str:
+    """상대 정보 메모 1건 삭제 — 잘못 추출된 메모를 정리할 때.
+
+    Args:
+        memory_id: list_contact_memory 의 memory_id.
+    """
+    return _run(_db_call, engine.delete_contact_memory, memory_id=memory_id)
+
+
+@mcp.tool()
 def list_conversations(platform: str = "all", status: str = "all", limit: int = 50, include_sample: bool = True) -> str:
-    """대화 목록 — 플랫폼/상태 필터, 마지막 메시지·메시지 수·열린 에스컬레이션·약속 수 포함.
+    """대화 목록 — 플랫폼/상태 필터, 마지막 메시지·메시지 수·열린 에스컬레이션·약속 수·상대 정보 메모(memory_tags·memory_summary) 포함.
 
     Args:
         platform: all(기본) | line | x | kakao_biz.
@@ -287,10 +316,11 @@ def configure_persona(
     delay_min_s: Optional[float] = None,
     delay_max_s: Optional[float] = None,
     typing_cps: Optional[float] = None,
+    pacing: Optional[str] = None,
     reset_speed_profile: bool = False,
     clear_style_profile: bool = False,
 ) -> str:
-    """페르소나 설정 — 톤 프리셋(charming 꼬시는 세일즈 말투 / friendly 상담 말투 / my_style 내 말투 복제)·이름·지침·금칙어·템플릿·응답 속도.
+    """페르소나 설정 — 톤 프리셋(컨셉 7종)·약속 제안 호흡(pacing)·이름·지침·금칙어·템플릿·응답 속도.
 
     persona_id='default' 는 기본, 'line' / 'x' 는 채널 전용 페르소나(지정 없는 항목은 default 복사).
     tone_preset 을 바꾸면 greeting·fallback_reply·escalation_ack·tone 이 프리셋 기본값으로 채워집니다.
@@ -309,6 +339,7 @@ def configure_persona(
         escalation_ack: 에스컬레이션 안내 답장 문구.
         delay_min_s / delay_max_s: 응답 지연 범위(초). None 이면 플랫폼 기본값 사용.
         typing_cps: 답변 글자 수 기반 타이핑 가산 속도(초당 글자 수).
+        pacing: 약속 제안 타이밍(호흡) — fast(빠르게·1~2턴) | normal(보통·3~4턴) | slow(천천히 뜸들이기·4~5턴 이상). 비우면 컨셉 기본값(예: clinic·shop=fast, flirt=slow)을 따릅니다.
         reset_speed_profile: True 면 페르소나 속도 오버라이드를 지우고 플랫폼 기본값으로 되돌립니다.
         clear_style_profile: True 면 저장된 내 말투 지문·Few-shot 예시를 지웁니다.
     """
@@ -327,6 +358,7 @@ def configure_persona(
         delay_min_s=delay_min_s,
         delay_max_s=delay_max_s,
         typing_cps=typing_cps,
+        pacing=pacing,
         reset_speed_profile=reset_speed_profile,
         clear_style_profile=clear_style_profile,
     )
@@ -397,8 +429,9 @@ def simulate_reply(
     """DB 를 바꾸지 않고 응답 미리보기 — PII/금칙어 마스킹, 에스컬레이션 판정, FAQ/LLM/템플릿 초안, 랜덤 지연.
 
     결과의 reply_text·delay_s(=scheduled_delay_s)·delay·reply_speed·delay_profile 에 계산된 지연과
-    톤 프리셋(charming 등)이 반영된 문구가 나옵니다. conversation_id 를 주면 그 대화의 페르소나와
-    루프 가드(쿨다운·연속 상한·일일 상한)까지 미리 판정합니다.
+    톤 프리셋·대화 단계(conversation_stage: rapport/explore/ready/step_back · pacing · turn)가 반영된 문구가 나옵니다.
+    contact_memory 로 이번 메시지에서 추출될 상대 정보(extracted·new)와 쌓인 메모(known)도 미리 보여 줍니다.
+    conversation_id 를 주면 그 대화의 페르소나와 루프 가드(쿨다운·연속 상한·일일 상한)까지 미리 판정합니다.
 
     Args:
         platform: line(기본) | x | kakao_biz.
@@ -669,6 +702,8 @@ EXTRA_TOOLS = [
     "get_talkbridge_status",
     "get_channel_status",
     "list_concept_presets",
+    "list_contact_memory",
+    "delete_contact_memory",
     "set_appointment_goal",
     "finalize_appointment",
     "list_appointments",

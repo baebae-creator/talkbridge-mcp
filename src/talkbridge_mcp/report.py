@@ -3,6 +3,7 @@
 포함 내용:
   - 대화 상대·플랫폼·기간·메시지 수
   - 한 줄 요약 (LLM 키가 있으면 LLM 요약, 없으면 규칙 기반 요약)
+  - 상대 정보 메모(contact_memory) — 대화 중 자동 추출한 직업·관심사·취향·선호 시간대·지역·니즈
   - 확정된 약속(일시·장소·캘린더 이벤트 ID/링크·.ics 경로) · 수락 대기 중인 약속 목표
   - 핵심 합의 사항 (FAQ 안내·약속 확정 등)
   - 주의·후속 사항 (열린 에스컬레이션·대기 약속·개인정보 마스킹 안내)
@@ -15,7 +16,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from . import calendar as calendar_mod
-from . import db, persona as persona_mod
+from . import db, memory as memory_mod, persona as persona_mod
 from .util import now_iso, parse_dt, safe_filename, today_str, truncate
 
 REPORT_SYSTEM_PROMPT = (
@@ -112,6 +113,7 @@ def build_conversation_report(
     appointments = db.list_appointments_db(conn, conversation_id=conversation_id, limit=100)
     escalations = db.list_escalations_db(conn, status="all", conversation_id=conversation_id, limit=100)
     persona = persona_mod.resolve_persona(conn, conv.get("platform") or "", conv.get("persona_id") or None)
+    memory_summary = memory_mod.contact_memory_summary(conn, conversation_id)
 
     confirmed = [a for a in appointments if a.get("status") == "confirmed"]
     proposed = [a for a in appointments if a.get("status") == "proposed"]
@@ -185,13 +187,25 @@ def build_conversation_report(
     md.append(f"- **약속 상태**: 확정 {len(confirmed)}건 · 수락 대기 {len(proposed)}건")
     md.append(f"- **열린 에스컬레이션**: {len(open_escs)}건")
     md.append(f"- **보고서 생성**: {generated_at} (요약: {'LLM' if summary_source == 'llm' else '규칙 기반'})")
-    md.append(f"- **톤 프리셋**: `{persona.get('tone_preset') or 'charming'}`")
+    md.append(f"- **톤 프리셋**: `{persona.get('tone_preset') or 'charming'}` · **약속 제안 호흡(pacing)**: `{persona_mod.pacing_for(persona)}`")
     md.append("")
     md.append("## 1. 한 줄 요약")
     md.append("")
     md.append(summary_text)
     md.append("")
-    md.append("## 2. 확정된 약속")
+    md.append("## 2. 상대 정보 메모 (contact_memory)")
+    md.append("")
+    if memory_summary.get("items"):
+        md.append(f"- **한 줄 요약**: {memory_summary.get('summary')}")
+        md.append("")
+        for cat, label in memory_mod.CATEGORY_LABELS.items():
+            vals = (memory_summary.get("grouped") or {}).get(cat) or []
+            if vals:
+                md.append(f"- **{label}**: {', '.join(vals)}")
+    else:
+        md.append("- 아직 추출된 상대 정보가 없습니다 (대화가 쌓이면 직업·관심사·취향·선호 시간대·지역·니즈를 자동으로 메모합니다).")
+    md.append("")
+    md.append("## 3. 확정된 약속")
     md.append("")
     if confirmed:
         for a in confirmed:
@@ -213,17 +227,17 @@ def build_conversation_report(
         for a in proposed:
             md.append(f"- `{a.get('appointment_id')}` **{a.get('title') or '약속'}** — {_fmt_dt_range(a)} · {a.get('location') or '장소 미정'}")
         md.append("")
-    md.append("## 3. 핵심 합의 사항")
+    md.append("## 4. 핵심 합의 사항")
     md.append("")
     for item in agreements:
         md.append(f"- {item}")
     md.append("")
-    md.append("## 4. 주의 · 후속 사항")
+    md.append("## 5. 주의 · 후속 사항")
     md.append("")
     for item in follow_ups:
         md.append(f"- {item}")
     md.append("")
-    md.append("## 5. 대화 이력 요약")
+    md.append("## 6. 대화 이력 요약")
     md.append("")
     if messages:
         for m in messages:
@@ -284,6 +298,7 @@ def build_conversation_report(
             ],
             "agreements": agreements,
             "follow_ups": follow_ups,
+            "contact_memory": memory_summary,
             "open_escalations": [e.get("escalation_id") for e in open_escs],
             "message_count": len(messages),
         },

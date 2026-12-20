@@ -17,7 +17,7 @@ from typing import Any, Optional
 from zoneinfo import ZoneInfo
 
 from . import __version__, calendar as calendar_mod
-from . import config, db, delay as delay_mod, guard as guard_mod, persona as persona_mod, report as report_mod, style as style_mod
+from . import config, db, delay as delay_mod, guard as guard_mod, memory as memory_mod, persona as persona_mod, report as report_mod, style as style_mod
 from .adapters import base, kakao as kakao_adapter, line as line_adapter, x as x_adapter
 from .util import (
     KST,
@@ -648,7 +648,22 @@ def process_incoming_event(
         meta_patch["last_tweet_id"] = ev["tweet_id"]
     db.update_conversation(conn, conv_id, last_message_ts=now_iso(), meta=meta_patch)
 
-    common = {**base_result, "conversation_id": conv_id, "message_id": in_msg_id, "event": _event_view(ev, masked_text)}
+    # 상대 정보 메모(contact_memory) — 직업·관심사·취향·선호 시간대·지역·니즈를 자동 추출·축적
+    mem = memory_mod.record_contact_memories(
+        conn,
+        conversation_id=conv_id,
+        platform=platform,
+        user_id=str(ev.get("user_id") or ""),
+        text=masked_text,
+    )
+
+    common = {
+        **base_result,
+        "conversation_id": conv_id,
+        "message_id": in_msg_id,
+        "event": _event_view(ev, masked_text),
+        "contact_memory": {"new": mem.get("new") or [], "count": mem.get("count", 0), "summary": mem.get("summary") or ""},
+    }
     guard_view = {
         "pii_masked": sanitized["pii_masked"],
         "pii_findings": sanitized["pii_findings"],
@@ -719,6 +734,23 @@ def process_incoming_event(
             }
             out = _merge_send(out, fin.get("_send"))
             return out
+        pace_boundary = guard_mod.detect_pace_boundary(masked_text)
+        if pace_boundary["boundary"] and not acc.get("accepted") and not sanitized["triggers"]:
+            # "너무 급하시네요 / 벌써요 / 부담스러워요 / 천천히" — 약속을 밀지 않고 유쾌하게 한 발 물러선다.
+            step_text = persona_mod.stage_reply_text(persona, "step_back", seed_text=masked_text) or persona_mod.decline_reply_text(persona)
+            decline = guard_mod.sanitize_outbound(step_text, persona, _max_chars(platform))
+            d = delay_mod.compute_reply_delay(platform, decline, settings, persona=persona, override=delay_override)
+            send = _attempt_send(conn, settings, ev=ev, conv=conv, persona=persona, reply_text=decline, delay_info=d, source="appointment_pace_boundary", in_msg_id=in_msg_id)
+            prev_backoffs = int((proposed.get("meta") or {}).get("pace_backoffs") or 0)
+            db.update_appointment(conn, proposed["appointment_id"], meta={"pace_backoffs": prev_backoffs + 1, "last_pace_boundary_at": now_iso()})
+            out = {
+                **common,
+                "action": "appointment_step_back",
+                "reason": "pace_boundary_detected",
+                "pace_boundary": pace_boundary,
+                "guard": guard_view,
+            }
+            return _merge_send(out, send)
         if acc.get("negative"):
             pre_trigger_types = [t["type"] for t in sanitized["triggers"]]
             pushy = persona_mod.should_push_on_decline(persona)
@@ -909,6 +941,8 @@ def process_incoming_event(
             "compose_reason": comp.get("reason"),
             "matched_keywords": comp.get("matched_keywords"),
             "tone_preset": persona.get("tone_preset"),
+            "stage": (comp.get("stage") or {}).get("stage"),
+            "pacing": (comp.get("stage") or {}).get("pacing"),
         },
     )
 
@@ -947,7 +981,11 @@ def process_incoming_event(
             "requires_escalation": comp.get("requires_escalation"),
             "matched_keywords": comp.get("matched_keywords"),
             "tone_preset": persona.get("tone_preset"),
+            "stage": (comp.get("stage") or {}).get("stage"),
+            "pacing": (comp.get("stage") or {}).get("pacing"),
+            "turn": (comp.get("stage") or {}).get("turn"),
         },
+        "conversation_stage": comp.get("stage"),
         "escalation": _escalation_view(esc),
     }
     out = _merge_send(out, send)
@@ -1555,6 +1593,16 @@ def export_calendar_ics(conn: Any, settings: Any, *, appointment_id: Optional[st
 # ===========================================================================
 def list_conversations(conn: Any, settings: Any, *, platform: str = "all", status: str = "all", limit: int = 50, include_sample: bool = True) -> dict[str, Any]:
     rows = db.list_conversations(conn, platform=platform, status=status, limit=max(1, min(200, int(limit or 50))), include_sample=include_sample)
+    for c in rows:
+        try:
+            mem = memory_mod.contact_memory_summary(conn, str(c.get("conversation_id") or ""))
+            c["memory_count"] = mem.get("count", 0)
+            c["memory_tags"] = mem.get("tags", [])
+            c["memory_summary"] = mem.get("summary", "")
+        except Exception:  # noqa: BLE001
+            c["memory_count"] = 0
+            c["memory_tags"] = []
+            c["memory_summary"] = ""
     return {"ok": True, "count": len(rows), "conversations": rows}
 
 
@@ -1587,6 +1635,7 @@ def get_conversation_history(
         "messages": messages,
         "escalations": [_escalation_view(e) for e in escalations],
         "appointments": [_appointment_view(a) for a in appointments],
+        "contact_memory": memory_mod.contact_memory_summary(conn, cid),
         "is_sample": bool(conv.get("is_sample")),
     }
 
@@ -1675,10 +1724,11 @@ def configure_persona(
     delay_min_s: Optional[float] = None,
     delay_max_s: Optional[float] = None,
     typing_cps: Optional[float] = None,
+    pacing: Optional[str] = None,
     reset_speed_profile: bool = False,
     clear_style_profile: bool = False,
 ) -> dict[str, Any]:
-    """페르소나(이름·톤 프리셋·시스템 지침·금칙어·템플릿·응답 속도 프로파일·말투 지문) 설정."""
+    """페르소나(이름·톤 프리셋·시스템 지침·금칙어·템플릿·응답 속도 프로파일·호흡(pacing)·말투 지문) 설정."""
     pid = str(persona_id or "default").strip() or "default"
     existing = db.get_persona(conn, pid)
     created = existing is None
@@ -1703,6 +1753,15 @@ def configure_persona(
             base["greeting"] = preset["greeting"]
             base["fallback_reply"] = preset["fallback_reply"]
             base["escalation_ack"] = preset["escalation_ack"]
+            # 컨셉을 바꾸면 그 컨셉의 기본 호흡(예: clinic·shop=fast, flirt=slow)으로 맞춘다 — 같은 호출의 pacing 이 우선
+            base["pacing"] = preset.get("default_pacing") or "normal"
+
+    if pacing is not None:
+        pv = str(pacing).strip().lower()
+        if pv not in guard_mod.PACE_MIN_TURNS:
+            errors.append(f"pacing 은 {guard_mod.PACE_OPTIONS} 중 하나여야 합니다 ({pacing!r})")
+        else:
+            base["pacing"] = pv
 
     if name is not None:
         base["name"] = str(name).strip() or base.get("name") or "토키"
@@ -1785,6 +1844,8 @@ def configure_persona(
             "delay_min_s": saved.get("delay_min_s"),
             "delay_max_s": saved.get("delay_max_s"),
             "typing_cps": saved.get("typing_cps"),
+            "pacing": saved.get("pacing") or "",
+            "effective_pacing": persona_mod.pacing_for(saved),
             "enabled": saved.get("enabled"),
             "has_style_profile": bool(saved.get("style_profile")),
             "style_summary": (saved.get("style_profile") or {}).get("summary"),
@@ -1809,6 +1870,16 @@ def configure_persona(
             "calendar_location_template": preset.get("calendar_location_template"),
             "calendar_place_hint": preset.get("calendar_place_hint"),
             "scenario_examples": list(preset.get("scenario_examples") or []),
+            "default_pacing": preset.get("default_pacing") or "normal",
+            "stage_replies": {k: list(v) for k, v in (preset.get("stage_replies") or {}).items()},
+        },
+        "pacing_info": {
+            "selected": saved.get("pacing") or "",
+            "effective": persona_mod.pacing_for(saved),
+            "default_for_preset": preset.get("default_pacing") or "normal",
+            "options": list(guard_mod.PACE_OPTIONS),
+            "labels": dict(guard_mod.PACE_LABELS),
+            "min_turns": dict(guard_mod.PACE_MIN_TURNS),
         },
         "recommended_calendar": persona_mod.recommended_calendar(saved),
         "reply_speed": speed,
@@ -1945,6 +2016,33 @@ def list_faq_rules(conn: Any, settings: Any, *, platform: str = "all", enabled_o
     return {"ok": True, "count": len(rules), "rules": rules}
 
 
+def _sim_prior_customer_texts(conn: Any, conversation_id: Optional[str], current_text: str) -> list[str]:
+    """시뮬레이션용 — 이번 메시지 이전의 고객 발화 목록."""
+    if not conversation_id:
+        return []
+    try:
+        rows = db.list_messages(conn, str(conversation_id), limit=200)
+    except Exception:  # noqa: BLE001
+        return []
+    in_texts = [str(m.get("text") or "") for m in rows if m.get("direction") == "in"]
+    cur = str(current_text or "").strip()
+    if in_texts and cur and in_texts[-1].strip() == cur:
+        return in_texts[:-1]
+    return in_texts
+
+
+def _sim_current_is_stored(conn: Any, conversation_id: Optional[str], current_text: str) -> bool:
+    if not conversation_id:
+        return False
+    try:
+        rows = db.list_messages(conn, str(conversation_id), limit=200)
+    except Exception:  # noqa: BLE001
+        return False
+    in_texts = [str(m.get("text") or "").strip() for m in rows if m.get("direction") == "in"]
+    cur = str(current_text or "").strip()
+    return bool(cur and in_texts and in_texts[-1] == cur)
+
+
 def simulate_reply(
     conn: Any,
     settings: Any,
@@ -1985,12 +2083,20 @@ def simulate_reply(
         source = comp["source"]
         style_applied = list(comp.get("style_applied") or [])
         reply_text = guard_mod.sanitize_outbound(comp["text"], persona, _max_chars(p))
+        reason = comp.get("reason") or ""
         if comp.get("requires_escalation"):
             escalation_triggers.append(comp.get("escalation_trigger") or "no_faq_match")
+        stage_now = (comp.get("stage") or {}).get("stage")
+        if stage_now == "step_back":
+            decision = "step_back"
+            reason = "속도 경계 표현 감지 — 약속을 밀지 않고 한 발 물러서는 답장"
+        elif comp.get("requires_escalation"):
             decision = "escalate"
+        elif stage_now == "rapport":
+            decision = "auto_reply"
+            reason = "첫 인사·라포 — 약속 제안 없이 인사와 가벼운 질문"
         else:
             decision = "auto_reply"
-        reason = comp.get("reason") or ""
 
     loop_guard: dict[str, Any] = {}
     if conv is not None:
@@ -2049,10 +2155,28 @@ def simulate_reply(
 
     d = delay_mod.compute_reply_delay(p, reply_text, settings, persona=persona, override=delay_override)
     profile = delay_mod.resolve_reply_speed(p, settings, persona)
+    stage_info = (comp or {}).get("stage") or guard_mod.detect_conversation_stage(
+        masked_text,
+        prior_customer_texts=_sim_prior_customer_texts(conn, conversation_id, masked_text),
+        pacing=persona_mod.pacing_for(persona),
+    )
+    already_stored = bool(conversation_id and _sim_current_is_stored(conn, conversation_id, masked_text))
+    sim_mem = memory_mod.extract_contact_memories(masked_text)
+    known_mem = memory_mod.contact_memory_summary(conn, str(conversation_id)) if conversation_id else {"count": 0, "items": [], "grouped": {}, "tags": [], "summary": ""}
+    known_pairs = {(i.get("category"), i.get("value")) for i in known_mem.get("items") or []}
+    would_step_back = bool(stage_info.get("stage") == "step_back") or decision in ("appointment_step_back",)
     return {
         "ok": True,
         "simulated": True,
         "platform": p,
+        "pacing": persona_mod.pacing_for(persona),
+        "conversation_stage": stage_info,
+        "would_step_back": would_step_back,
+        "contact_memory": {
+            "extracted": sim_mem,
+            "new": [i for i in sim_mem if (i.get("category"), i.get("value")) not in known_pairs],
+            "known": known_mem,
+        },
         "conversation_id": conversation_id,
         "user_id": user_id,
         "persona_id": persona.get("persona_id"),
@@ -2348,7 +2472,7 @@ def get_talkbridge_status(conn: Any, settings: Any, *, include_recent: bool = Tr
         "reply_speed": reply_speed_report(conn, settings),
         "auto_reply": auto_reply_mode_info(conn, settings),
         "kill_switch_reasons": guard_mod.kill_switch_reasons(conn, settings),
-        "personas": [{"persona_id": p["persona_id"], "name": p.get("name"), "tone_preset": p.get("tone_preset"), "enabled": p.get("enabled"), "has_style_profile": bool(p.get("style_profile"))} for p in db.list_personas(conn)],
+        "personas": [{"persona_id": p["persona_id"], "name": p.get("name"), "tone_preset": p.get("tone_preset"), "pacing": p.get("pacing") or "", "effective_pacing": persona_mod.pacing_for(p), "enabled": p.get("enabled"), "has_style_profile": bool(p.get("style_profile"))} for p in db.list_personas(conn)],
     }
     if include_recent:
         recent = db.list_conversations(conn, limit=5)
@@ -2370,6 +2494,50 @@ def get_talkbridge_status(conn: Any, settings: Any, *, include_recent: bool = Tr
         except ValueError:
             out["last_worker_run"] = None
     return out
+
+
+def list_contact_memory(
+    conn: Any,
+    settings: Any,
+    *,
+    conversation_id: Optional[str] = None,
+    category: Optional[str] = None,
+    limit: int = 200,
+) -> dict[str, Any]:
+    """상대 정보 메모(contact_memory) 목록 — 대화 중 자동 추출된 직업·관심사·취향·선호 시간대·지역·니즈."""
+    rows = db.list_contact_memory_db(
+        conn,
+        conversation_id=conversation_id,
+        category=None if (not category or category == "all") else category,
+        limit=max(1, min(500, int(limit or 200))),
+    )
+    grouped: dict[str, list[str]] = {}
+    for r in rows:
+        grouped.setdefault(str(r.get("category") or "note"), []).append(str(r.get("value") or ""))
+    summary = ""
+    if conversation_id:
+        info = memory_mod.contact_memory_summary(conn, str(conversation_id))
+        summary = info.get("summary") or ""
+    return {
+        "ok": True,
+        "count": len(rows),
+        "conversation_id": conversation_id,
+        "category": category or "all",
+        "items": rows,
+        "grouped": grouped,
+        "category_labels": dict(memory_mod.CATEGORY_LABELS),
+        "summary": summary,
+        "note": "대화 중 상대 메시지에서 자동 추출된 정보 메모입니다(무거운 외부 CRM 없이 규칙 기반으로 동작). LLM 시스템 프롬프트에 주입되어 맞춤 대화에 활용됩니다.",
+    }
+
+
+def delete_contact_memory(conn: Any, settings: Any, memory_id: int) -> dict[str, Any]:
+    """상대 정보 메모 1건 삭제."""
+    row = db.get_contact_memory(conn, int(memory_id))
+    if row is None:
+        return {"ok": False, "error": "ContactMemoryNotFound", "message": f"메모를 찾을 수 없습니다: {memory_id}"}
+    deleted = db.delete_contact_memory_db(conn, int(memory_id))
+    return {"ok": True, "deleted": deleted, "memory_id": int(memory_id), "deleted_item": row}
 
 
 def get_channel_status(conn: Any, settings: Any) -> dict[str, Any]:
@@ -2473,7 +2641,7 @@ def list_concept_presets(conn: Any = None, settings: Any = None) -> dict[str, An
         "default_preset": persona_mod.DEFAULT_TONE_PRESET,
         "count": len(presets),
         "presets": presets,
-        "note": "configure_persona(tone_preset=...) 로 전환합니다. sales 는 charming 과 같은 동작이고, clinic·shop 은 거절 시 정중히 물러나며 charming·sales·flirt·my_style 은 한 번 더 대안을 제시합니다.",
+        "note": "configure_persona(tone_preset=..., pacing=fast|normal|slow) 로 전환합니다. sales 는 charming 과 같은 동작이고, clinic·shop 은 fast(1~2턴 안내), charming·sales·friendly 는 normal(3~4턴), flirt 는 slow(4~5턴 이상 뜸들이기)가 기본 호흡입니다. 대화 중 추출되는 상대 정보는 contact_memory(list_contact_memory)에 쌓여 맞춤 대화와 보고서에 활용됩니다.",
     }
 
 

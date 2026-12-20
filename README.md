@@ -7,7 +7,8 @@ X(트위터) API v2 + LINE Messaging API(공식계정) + **카카오톡 비즈�
 ③ **iCalendar(.ics) · Google Calendar 등록** → ④ **대화 요약 보고서(Markdown)** 까지 이어 주는 **세일즈·예약 클로징 MCP**입니다.
 
 - 공개명: **TalkBridge** · 패키지/저장소명: `talkbridge-mcp` · MCP Registry 네임스페이스 `io.github.baebae-creator/talkbridge-mcp`
-- 도구 **24개** = 상태·조회 4 + 가이드 2(`get_channel_status` · `list_concept_presets`) + 자동응답·운영 12 + 약속·캘린더·보고서 6
+- 도구 **26개** = 상태·조회 4 + 가이드 4(`get_channel_status` · `list_concept_presets` · `list_contact_memory` · `delete_contact_memory`) + 자동응답·운영 12 + 약속·캘린더·보고서 6
+- **대화 호흡(pacing) + 상대 정보 메모(`contact_memory`)** — 첫 인사에는 약속을 꺼내지 않고 상대의 직업·관심사·취향·선호 시간대·지역·니즈를 대화 중 자동으로 메모(`contact_memory`)해 천천히 뜸을 들인 뒤 맞춤 대화로 약속을 잡습니다
 - **실전 컨셉 프리셋 7종** — 💼 적극 세일즈 클로징(`charming` / `sales`) · 😊 친근한 일상 응대(`friendly`) · 🏥 병원·클리닉 예약(`clinic`) · 💇 샵·매장 예약(`shop`) · 💘 바람둥이/연애·썸(`flirt`) · 🎨 내 말투 복제(`my_style`). 각 프리셋에 시스템 프롬프트·**추천 캘린더 일정 제목/장소 템플릿**·시뮬레이터 시나리오 예시 포함
 - Python 3.10+ · `mcp` SDK(FastMCP 1.x / `MCPServer` 2.x 호환, mcp 2.3.0에서 검증) · SQLite · 표준 라이브러리 `urllib` + `hmac` 만 사용(추가 HTTP 라이브러리 없음)
 - 원격 HTTP MCP(`streamable-http` · `sse`) + Bearer 인증 + `/healthz` + `/webhooks/line` · `/webhooks/x` + **`/webhook/kakao`**(별칭 `/webhooks/kakao`, 오픈빌더 스킬 서버) + `TALKBRIDGE_ALLOWED_HOSTS`(DNS 리바인딩 보호) + Dockerfile/워커
@@ -59,7 +60,7 @@ LINE Messaging API ── 웹훅(/webhooks/line, X-Line-Signature) ─┤
 │ remote.py    SSE/Streamable HTTP · Bearer 인증 · /healthz · /webhooks/line · /webhooks/x    │
 │              · /webhook/kakao(오픈빌더 스킬 서버)                                            │
 │ worker.py    주기 루프: X 멘션/DM 폴링 → 자동응답 → 비용/에스컬레이션/약속 요약              │
-│ server.py    MCP 도구 24개 · --check · --list-tools · stdio/HTTP                           │
+│ server.py    MCP 도구 26개 · --check · --list-tools · stdio/HTTP                           │
 └────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -72,22 +73,24 @@ talkbridge-mcp/
     adapters/line.py · x.py · kakao.py · base.py · __init__.py
     data/sample_data.json       # 샘플 대화 3건 · 메시지 6건 · 에스컬레이션 1건 (is_sample: true)
     data/sample_events.json     # 샘플 LINE 웹훅 6건 · X 멘션/DM 4건 · 카카오 스킬 요청 1건 (is_sample: true)
-  tests/                        # pytest 121개
+  tests/                        # pytest 129개
 ```
 
 ---
 
-## 2. MCP 도구 24개
+## 2. MCP 도구 26개
 
-### 2-1. 상태 · 조회 · 가이드 (6)
+### 2-1. 상태 · 조회 · 가이드 (8)
 
 | 도구 | 입력(핵심) | 출력(핵심) |
 |---|---|---|
 | `get_status` | — | 연결·실발송 게이트(드라이런/라이브)·킬 스위치·자동응답 모드·X 예산 사용률·**응답 속도 프로파일(`reply_speed`)**·컨셉 프리셋 요약·DB 카운트 |
 | `get_channel_status` | — | **채널별 연결 상태** — LINE · X · **카카오톡 비즈니스**(오픈빌더 스킬 `/webhook/kakao`·딜러사 provider·스킬/아웃바운드 설정 여부·실발송 가능 여부·차단 사유·"일반 개인 카톡 불가" 안내) + 컨셉 프리셋 요약(비밀 값 비노출) |
-| `list_concept_presets` | — | **실전 컨셉 프리셋 7종**의 시스템 프롬프트(`system_prompt_suffix`)·추천 캘린더 제목/장소 템플릿·시뮬레이터 시나리오 예시·확정/거절 문구·`push_on_decline` |
-| `list_conversations` | `platform` `status` `limit` `include_sample` | 대화 목록 + 마지막 메시지·메시지 수·열린 에스컬레이션·약속 수 |
-| `get_conversation_history` | `conversation_id` 또는 `platform`+`user_id` | 전체 메시지(마스킹 본문·지연·상태) + 에스컬레이션 + 약속 이력 |
+| `list_concept_presets` | — | **실전 컨셉 프리셋 7종**의 시스템 프롬프트(`system_prompt_suffix`)·추천 캘린더 제목/장소 템플릿·시뮬레이터 시나리오 예시·확정/거절 문구·`push_on_decline`·**기본 호흡(`default_pacing`)·단계별 데모 템플릿(`stage_replies`: offer/rapport/explore/step_back)** |
+| `list_contact_memory` | `conversation_id?` `category?` `limit?` | **상대 정보 메모(contact_memory)** — 대화 중 자동 추출된 직업·관심사·취향·선호 시간대·지역·니즈·반려동물·예산 목록(그룹·한 줄 요약 포함) |
+| `delete_contact_memory` | `memory_id` | 상대 정보 메모 1건 삭제 |
+| `list_conversations` | `platform` `status` `limit` `include_sample` | 대화 목록 + 마지막 메시지·메시지 수·열린 에스컬레이션·약속 수·**상대 정보 메모(`memory_count`·`memory_tags`·`memory_summary`)** |
+| `get_conversation_history` | `conversation_id` 또는 `platform`+`user_id` | 전체 메시지(마스킹 본문·지연·상태) + 에스컬레이션 + 약속 이력 + **상대 정보 메모(`contact_memory`)** |
 | `get_cost_report` | `days` `platform` `detailed` | 오늘/일별/작업별 X 비용 추정 원장 + 일일 예산 사용률 |
 
 ### 2-2. 자동응답 · 운영 (12)
@@ -95,7 +98,7 @@ talkbridge-mcp/
 | 도구 | 입력(핵심) | 출력(핵심) |
 |---|---|---|
 | `send_reply` | `conversation_id` `text` `apply_delay` `delay_override` | 운영자 답장(LINE push / X 마지막 멘션 답글·DM). **`delay_s`·`scheduled_delay_s`·`delay`·`reply_speed` 포함**, 연속 자동응답 카운터 초기화 |
-| `configure_persona` | `persona_id` `tone_preset`(charming / sales / friendly / clinic / shop / flirt / my_style) `name` `tone` `system_prompt` `banned_words` `fallback_reply` `greeting` `escalation_ack` **`delay_min_s` `delay_max_s` `typing_cps`** `reset_speed_profile` `clear_style_profile` | 페르소나 저장 + 프리셋 정보(이모지·캘린더 템플릿·시나리오 예시·`recommended_calendar`) + `reply_speed`·`sample_delay_s`·`delay_preview`(계산된 지연) + `has_style_profile`·`style_summary` |
+| `configure_persona` | `persona_id` `tone_preset`(charming / sales / friendly / clinic / shop / flirt / my_style) **`pacing`(fast / normal / slow)** `name` `tone` `system_prompt` `banned_words` `fallback_reply` `greeting` `escalation_ack` **`delay_min_s` `delay_max_s` `typing_cps`** `reset_speed_profile` `clear_style_profile` | 페르소나 저장 + 프리셋 정보(이모지·캘린더 템플릿·시나리오 예시·기본 호흡·단계별 템플릿·`recommended_calendar`) + **`pacing_info`(selected·effective·default_for_preset·options·min_turns)** + `reply_speed`·`sample_delay_s`·`delay_preview`(계산된 지연) + `has_style_profile`·`style_summary` |
 | `learn_style_profile` | `samples`(줄바꿈 10~30줄 또는 JSON 배열) `persona_id` `tone_preset?` | **내 말투 복제(Style Clone)** — 말투 지문(`style_profile`: 평균 문장 길이·종결어미·격식·ㅋㅋ/ㅎㅎ·이모지·추임새·문장부호/줄바꿈 습관) + Few-shot 예시 5~10개를 추출해 `personas` 테이블에 저장. `tone_preset` 비우면 `my_style`, 다른 톤을 주면 그 톤 위에 지문 오버레이 |
 | `clone_my_style` | `samples` `persona_id` `tone_preset?` | `learn_style_profile` 별칭 — 내 문장 샘플로 말투 복제를 켠다 |
 | `upsert_faq_rule` | `rule_json` (`faq_id?` `name` `platform` `keywords` `pattern` `reply` `priority` `enabled` `requires_human`) | 검증·저장(키워드 부분일치 / 정규식) |
@@ -115,7 +118,7 @@ talkbridge-mcp/
 | `finalize_appointment` | `appointment_id` 또는 `conversation_id`, `date` `start_time` `end_time` `duration_minutes` `location` `title` `memo` `send_confirmation` `register_calendar` `export_ics` `confirmation_message` `delay_override` | `confirmed` 확정 → `.ics` 생성 → Google Calendar 등록(또는 이벤트 JSON) → 확정 안내 답장(지연·가드 준수) |
 | `list_appointments` | `status` `conversation_id` `platform` `limit` | 약속 목록(시각·장소·캘린더 정보) |
 | `export_calendar_ics` | `appointment_id` 또는 `conversation_id` | 표준 `.ics` 파일 저장 경로·크기·(단건은) 내용. 인자 없으면 확정 약속 전체 |
-| `summarize_conversation_report` | `conversation_id` `use_llm?` | **`reports/{conversation_id}_{date}.md`** 요약 보고서 생성 + 경로·요약·Markdown 반환 |
+| `summarize_conversation_report` | `conversation_id` `use_llm?` | **`reports/{conversation_id}_{date}.md`** 요약 보고서 생성 + 경로·요약·Markdown(**`## 2. 상대 정보 메모 (contact_memory)` 섹션 포함**) 반환 |
 | `get_talkbridge_status` | `include_recent` | 설정(비밀 제외)·플랫폼/LLM/캘린더 상태·카운트·최근 기록·마지막 워커 실행 |
 
 ---
@@ -132,6 +135,7 @@ talkbridge-mcp/
 6. **쿨다운** — 같은 사용자/스레드에 `TALKBRIDGE_COOLDOWN_SEC`(기본 `0`=없음, 별칭 `TALKBRIDGE_COOLDOWN_S`) 내 재응답 → `skipped_cooldown`. `20`처럼 조이면 동작합니다.
 7. **약속 목표 수락/거절 감지** — `proposed` 약속이 있으면 상대 메시지에서 수락("좋아요", "그때 뵐게요", "오케이 3시에 봬요"…) / 가벼운 거절·망설임("어려워요", "다른 시간", "안 돼요"…) / 명시적 수신거부("연락하지 마세요", "관심 없어요"…)를 감지.
    - 수락 → 즉시 **확정**(`appointment_confirmed`): `.ics` 생성 · Google Calendar 등록(가능 시) · 확정 안내 답장(랜덤 지연).
+   - 속도 경계 표현("급하네요", "벌써요", "부담스러워요", "천천히", "아직") → **밀지 않고 한 발 물러섬**(`appointment_step_back`, `stage_replies.step_back`, 목표 `proposed` 유지 · `meta.pace_backoffs`+1).
    - 첫 거절/망설임 + 적극 클로징 프리셋(`charming` · `sales` · `flirt` · `my_style`) → **대안 날짜·장소를 제시하며 다시 클로징**(`appointment_declined_followup`, 프리셋 `decline_followup` — 제안 날짜 기준 +1일/+3일 등 대안과 다른 장소 제안, 목표 `proposed` 유지).
    - 두 번째 거절·`friendly` · `clinic` · `shop` 톤·명시적 수신거부 → **매너 있게 물러나는 답장**(`appointment_declined`, `decline_reply`, 수신거부는 `appointment_goal_opted_out`). 강한 욕설·환불·분쟁 등 트리거가 함께면 밀당 없이 9) 에스컬레이션으로.
 8. **연속 미답변** — 마지막 발신 이후 수신이 `TALKBRIDGE_UNANSWERED_ESCALATE_AFTER`(기본 3)건 이상 → `unanswered_streak` 에스컬레이션.
@@ -194,6 +198,35 @@ configure_persona(tone_preset="friendly")                 # 정중한 상담 말
 configure_persona(persona_id="line", tone_preset="charming", delay_min_s=2, delay_max_s=5)  # LINE 전용
 simulate_reply(platform="line", text="운영시간이 언제인가요?")   # 톤·지연 미리보기(DB 무변경)
 ```
+
+---
+
+## 4-2. 대화 호흡(pacing) · 단계(stage) · 상대 정보 메모(contact_memory)
+
+> "상대방에 대해서 천천히 알아가서 뜸을 들이다가 해야 하는데" — 첫 인사에 바로 약속을 꺼내지 않고, 상대 정보를 모은 뒤에만 제안합니다.
+
+**대화 단계** (`guard.detect_conversation_stage` — 응답의 `conversation_stage` 에 표시):
+| 단계 | 조건 | 동작 |
+|---|---|---|
+| `rapport` | 첫 인사만 있는 메시지(`안녕하세요`, `ㅎㅇ`, `하이요` …) | 절대 약속·예약을 꺼내지 않고 인사를 받아 주며 관심사·방문 목적·근황을 가볍게 질문 |
+| `explore` | 제안 최소 턴 전이거나 최근 속도 경계 뒤 | 공감 + 상황·취향·관심사·니즈·선호 시간대를 한 가지 더 질문(약속 날짜·시간 제안 금지) |
+| `ready` | 최소 턴 이상 | 상대가 관심을 보이거나 일정을 물으면 부드럽게 제안(`stage_replies.offer` — 약속 목표가 있으면 그 일시·장소를 채워 제안) |
+| `step_back` | `급하네요·벌써요·부담스럽·천천히·아직…` | 밀지 않고 유쾌하게 한 발 물러서서 여유 있게 대화 계속. 경계 발화 뒤 2턴은 더 뜸을 들임(제안 시점 +3) |
+
+**컨셉별 기본 호흡 — `configure_persona(pacing="fast"|"normal"|"slow")` 로 직접 바꿀 수 있음**:
+| 호흡 | 최소 고객 발화 | 기본 컨셉 |
+|---|---|---|
+| `fast` (빠르게) | 1턴 | `clinic` · `shop` (인사만 있으면 여전히 `rapport`, 구체 예약 문의는 첫 발화부터 안내) |
+| `normal` (보통) | 3턴 | `charming` · `sales` · `friendly` · `my_style` (3~4턴) |
+| `slow` (천천히 뜸들이기) | 5턴 | `flirt` (4~5턴 이상) |
+
+LLM 사용 시 시스템 프롬프트에 `[대화 단계 — …]` 지침과 `[상대 정보 메모 — contact_memory]` 가 함께 주입됩니다. LLM 키가 없어도 프리셋의 `stage_replies`(offer/rapport/explore/step_back)로 같은 호흡을 유지합니다.
+
+**상대 정보 메모(contact_memory)** — 무거운 외부 CRM 없이 대화 중 자동 추출·축적(`memory.py`):
+- 추출 카테고리: `job`(직업) · `preferred_time`(선호 시간대: `주말 오후`, `평일 저녁` …) · `location`(지역) · `interest`(관심사: `커피 좋아해요` → `커피`) · `taste`(취향) · `pet`(반려동물) · `budget`(예산) · `concern`(니즈·고민) · `note`(호칭)
+- 저장: `contact_memory` 테이블(대화별 · 같은 값은 중복 저장 없이 `mentions` 만 증가). `process_incoming_event` 가 자동 축적하고 결과의 `contact_memory.new`·`count`·`summary` 로 바로 보입니다.
+- 활용: ① LLM 시스템 프롬프트에 주입(한 번에 나열하지 않고 한 가지씩 자연스럽게) ② `list_contact_memory` · `get_conversation_history` · `list_conversations`(`memory_tags`) · `simulate_reply`(`contact_memory`) ③ `summarize_conversation_report` 보고서 `## 2. 상대 정보 메모 (contact_memory)` 섹션.
+- 정리: `delete_contact_memory(memory_id)`.
 
 ---
 
@@ -370,7 +403,7 @@ cp .env.example .env && docker compose up -d --build
 ## 9. 테스트 · 검증
 
 ```bash
-python -m pytest           # 121 tests
+python -m pytest           # 129 tests
 ```
 
 | 파일 | 검증 내용 |
@@ -385,7 +418,7 @@ python -m pytest           # 121 tests
 | `tests/test_engine.py` | 상태·샘플 대화·히스토리 · 적극 세일즈 기본값(연속 상한·일일 상한·쿨다운 0=무제한, X 예산 $50, 별칭 env) · FAQ 드라이런 응답(톤·지연) · 중복/자기/비텍스트/미지원 무시 · follow 인사 · FAQ 미매칭·requires_human 에스컬레이션 · LINE 라이브(reply·push·긴 지연 push 폴백) · X 멘션·DM 라이브 + 비용 원장($0.010/$0.015) · 드라이런 무비용 · 환불/결제오류/PII/분쟁/욕설/금칙어 에스컬레이션·ack·재사용·해결 · 연속 미답변 · 연속 상한·쿨다운·일일 상한(env 로 조였을 때) · 킬 스위치 3종 · 모드 on/off · X 일일 예산 상한·0=무제한 · 첫 거절 대안 제시 → 두 번째 거절 물러서기 · 수신거부·욕설 비밀당 · friendly 즉시 물러서기 · 말투 복제(`learn_style_profile`/`clone_my_style`) → `simulate_reply` 반영·LLM 프롬프트 주입 · `simulate_reply` 순수성·톤·지연·루프 가드 예측 · 운영자 `send_reply`(드라이런/라이브 LINE push·X 답글) · 비용 리포트 집계 · 진단 · 이벤트 입력 형태(LINE 웹훅·X 샘플·JSON·목록) |
 | `tests/test_appointments_calendar.py` | 목표 검증·생성·갱신 · **E2E**: 목표 → FAQ 대화 → 수락 감지 → 확정 → `.ics` 내용 검증(DTSTART/DTEND Asia/Seoul·SUMMARY·LOCATION·UID·VALARM·CRLF·folding ≤75옥텟) → Google Calendar 모의 HTTP 등록(Bearer·요청 본문·event_id/htmlLink 저장) → 확정 답장(charming·replyToken) → `export_calendar_ics`·`list_appointments` → `summarize_conversation_report` Markdown 내용·경로 검증 · Google 미설정 `.ics`+이벤트 JSON 대체 · 드라이런 시 Google 미호출 · refresh token 흐름·캐시 · 첫 거절 대안 제시 → 두 번째 거절 후 물러나기 → 시간 변경 직접 확정 · 다른 타임존 UTC 표기·이스케이프 |
 | `tests/test_remote_server.py` | `resolve_remote_config`(webhook_paths 에 `kakao_biz: /webhook/kakao`) · HTTP 앱 빌드 · `/healthz` 내용(카카오 비즈니스 설정 상태 포함) · Bearer 인증(401/200, `/healthz` 예외) · SSE · 무토큰 개방 · DB 장애 시 503 · **`/webhooks/line`**(서명 401·시크릿 미설정 503·JSON 오류 400·정상 200 즉시응답 + 백그라운드 6이벤트 처리·replyToken 답장 6건·**백그라운드 랜덤 지연 sleep 기록 후 reply**) · **`/webhooks/x`**(CRC 503/200/400·서명 401·정상 200 + 백그라운드 처리 + 수신 비용 기록) · CLI HTTP 서버 기동 실연결 |
-| `tests/test_cli.py` | `--check`(도구 24·필수 14·추가 10·샘플 체크·지연 기본값·적극 세일즈 기본값·토큰 비노출) · `--list-tools` · 잘못된 transport · **MCP stdio 실연결**(initialize → tools/list 24개 스키마 → 도구 호출 체인: 상태·조회·simulate·configure_persona 톤/속도·FAQ upsert·말투 복제(`learn_style_profile`/`clone_my_style` → simulate 반영)·process_incoming_event·에스컬레이션·resolve·send_reply·모드·킬 스위치·약속 목표/확정/ICS/보고서·비용·진단·오류 후 생존) · **워커 `--once`**(샘플 4이벤트: dry_run 2·escalated 2·지연 4건 [5,25]·에스컬레이션 3·비용 0, 두 번째 실행 중복 무시 4) · 워커 킬 스위치 차단 · 자동응답 off |
+| `tests/test_cli.py` | `--check`(도구 26·필수 14·추가 12·샘플 체크·지연 기본값·적극 세일즈 기본값·토큰 비노출) · `--list-tools` · 잘못된 transport · **MCP stdio 실연결**(initialize → tools/list 26개 스키마 → 도구 호출 체인: 상태·조회·simulate·configure_persona 톤/속도·FAQ upsert·말투 복제(`learn_style_profile`/`clone_my_style` → simulate 반영)·process_incoming_event·에스컬레이션·resolve·send_reply·모드·킬 스위치·약속 목표/확정/ICS/보고서·비용·진단·오류 후 생존) · **워커 `--once`**(샘플 4이벤트: dry_run 2·escalated 2·지연 4건 [5,25]·에스컬레이션 3·비용 0, 두 번째 실행 중복 무시 4) · 워커 킬 스위치 차단 · 자동응답 off |
 
 ---
 

@@ -136,7 +136,10 @@ def test_no_faq_fallback_escalates_and_template(settings, session):
         r = engine.process_incoming_event(conn, settings, line_event("evt-nofaq", "Utest_002", "혹시 주차 가능한가요?"))
         assert r["action"] == "escalated"
         assert r["compose"]["source"] == "template"
-        assert r["reply"]["source"] == "template" and r["reply"]["text"] == persona_mod.DEFAULT_PERSONA["fallback_reply"]
+        # 첫 발화(탐색 단계)에서는 약속을 꺼내지 않고 상대 정보를 더 묻는 단계별 템플릿이 나간다
+        assert r["reply"]["source"] == "template"
+        assert r["conversation_stage"]["stage"] == "explore" and r["conversation_stage"]["turn"] == 1
+        assert r["reply"]["text"] in persona_mod.TONE_PRESETS["charming"]["stage_replies"]["explore"]
         assert r["escalation"]["triggers"] == ["no_faq_match"] and r["escalation"]["status"] == "open"
         conv = db.get_conversation(conn, "line:Utest_002")
         assert conv["status"] == "escalated"
@@ -487,7 +490,8 @@ def test_simulate_reply_is_pure_and_reflects_tone_and_delay(monkeypatch, setting
 
         sim_nofaq = engine.simulate_reply(conn, settings, platform="line", text="주차 되나요?")
         assert sim_nofaq["decision"] == "escalate" and sim_nofaq["reply_source"] == "template"
-        assert sim_nofaq["reply_text"] == persona_mod.DEFAULT_PERSONA["fallback_reply"]
+        assert sim_nofaq["conversation_stage"]["stage"] == "explore"
+        assert sim_nofaq["reply_text"] in persona_mod.TONE_PRESETS["charming"]["stage_replies"]["explore"]
 
         # override 지연 0
         sim0 = engine.simulate_reply(conn, settings, platform="line", text="운영시간이 언제인가요?", delay_override=0)
@@ -501,7 +505,8 @@ def test_simulate_reply_is_pure_and_reflects_tone_and_delay(monkeypatch, setting
         assert sim_f["reply_text"] == sim_f["reply_text"].strip() and not any(sim_f["reply_text"].startswith(p) for p in persona_mod.TONE_PRESETS["charming"]["faq_prefix_options"])
         assert "운영시간은 평일 09:00~18:00" in sim_f["reply_text"]
         sim_f_fallback = engine.simulate_reply(conn, settings, platform="line", text="주차 되나요?")
-        assert sim_f_fallback["reply_text"] == persona_mod.TONE_PRESETS["friendly"]["fallback_reply"]
+        assert sim_f_fallback["conversation_stage"]["stage"] == "explore"
+        assert sim_f_fallback["reply_text"] in persona_mod.TONE_PRESETS["friendly"]["stage_replies"]["explore"]
         # x 는 여전히 charming
         sim_xc = engine.simulate_reply(conn, settings, platform="x", text="운영시간이 언제인가요?")
         assert sim_xc["tone_preset"] == "charming"

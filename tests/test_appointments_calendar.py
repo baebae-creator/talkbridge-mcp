@@ -182,8 +182,9 @@ def test_full_e2e_goal_to_acceptance_ics_google_report(monkeypatch, http_mock, s
         md = rpath.read_text(encoding="utf-8")
         assert md == report["markdown"]
         assert md.startswith("# 대화 요약 보고서 —")
-        assert "line:Uappt_002" in md and "## 1. 한 줄 요약" in md and "## 2. 확정된 약속" in md
-        assert "## 3. 핵심 합의 사항" in md and "## 4. 주의 · 후속 사항" in md and "## 5. 대화 이력 요약" in md
+        assert "line:Uappt_002" in md and "## 1. 한 줄 요약" in md and "## 2. 상대 정보 메모 (contact_memory)" in md
+        assert "## 3. 확정된 약속" in md and "## 4. 핵심 합의 사항" in md and "## 5. 주의 · 후속 사항" in md and "## 6. 대화 이력 요약" in md
+        assert report["summary"]["contact_memory"]["conversation_id"] == "line:Uappt_002"
         assert "매장 방문 상담" in md and "2026-12-23 14:00" in md and "강남점 2층 상담실" in md
         assert "gcal_evt_123" in md and "https://calendar.google.com/calendar/event?eid=abc123" in md
         assert str(ics_path) in md
